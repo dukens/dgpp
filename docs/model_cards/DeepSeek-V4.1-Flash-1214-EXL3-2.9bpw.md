@@ -171,8 +171,10 @@ Engine results (2026-12-16):
   benchmark row.
 - The new dsv41 `exl3_1214` unit/loader/engram/model/forward/decode/tp/engine
   variants and the EXL3 MoE/GEMV kernel tests pass; the full ctest run is in
-  progress. The transcript battery against a named reference, the op-stream fabric
-  digest and any performance measurement are not done yet.
+  progress. The transcript battery against a named reference and any performance
+  measurement are not done yet. Fabric evidence: `dgpp-cluster down` reported
+  identical op-stream md5s across both ranks
+  (`3769ec280c63bb93fa7cf8174f4d3b5f`).
 
 ## License and attribution
 

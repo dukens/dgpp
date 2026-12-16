@@ -137,5 +137,7 @@ the operator's side, as for the 1017 EXL3 kit.
   (38 prompt / 24 generated) took 0.6 s (prefill 218 ms, decode 58.6 tok/s, MTP
   accept p1 88% p2 75% p3 33% p4 50% p5 100%); `2+2` answered `4` with thinking
   disabled. The new dsv41 `exl3_1214` variants and the EXL3 MoE/GEMV kernel tests
-  pass; the full 523-case ctest is running. Full ctest, transcript/fabric checks,
-  upstream PR and the store kit remain.
+  pass; the full 523-case ctest is running. `dgpp-cluster down` reported
+  identical op-stream md5s across both ranks (`3769ec280c63bb93fa7cf8174f4d3b5f`).
+  The transcript battery and performance measurements, the upstream PR and the
+  store kit remain.

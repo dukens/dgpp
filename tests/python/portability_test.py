@@ -571,6 +571,7 @@ class PortabilityTest(unittest.TestCase):
             "deepseek-ai/DeepSeek-V4.1-Flash-1017": "deepseek-v4.1-flash-1017_mxfp4-fp8",
             "deepseek-ai/DeepSeek-V4.1-Flash-1214": "deepseek-v4.1-flash-1214_mxfp4-fp8",
             "LibertAIDAI/DeepSeek-V4.1-Flash-1017-EXL3-3.5bpw": "deepseek-v4.1-flash-1017_exl3-3.5bpw",
+            "LibertAIDAI/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw": "deepseek-v4.1-flash-1214_exl3-2.9bpw",
             "XiaomiMiMo/MiMo-V2.6-Flash-RL": "mimo-v2.6-flash_mxfp4-fp8",
             "deepseek-ai/DeepSeek-V4-Flash-0731": "deepseek-v4-flash_mxfp4-fp8",
             "Saren/Qwen3.8-Flash-Next-W4A16-AutoRound-hybrid-MTP_int4RTN": "qwen-3.8-flash-next_autoround-int4",
