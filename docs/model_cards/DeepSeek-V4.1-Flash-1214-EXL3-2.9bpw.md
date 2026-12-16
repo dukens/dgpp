@@ -139,8 +139,9 @@ release.
 
 ## Validation
 
-The checkpoint-header census and the engine validation through the two-node boot are
-complete; the full 523-case ctest run and the fabric/transcript checks remain.
+The checkpoint-header census and the engine validation (bind check, memory plan,
+world-2 boot, clean full build and ctest) are complete. The transcript battery and
+performance measurement remain.
 
 The census read all 45 shards and matched 192,474 tensors, 47,894 of them
 EXL3 matrices, against the binding: every width and dtype matched. It
@@ -161,7 +162,8 @@ Engine results (2026-12-16):
   107.49 GiB total (104.34 GiB device + 3.14 GiB pinned) + 1.45 GiB of driver page
   records; rank 0 left 2.49 GiB of 111.43 GiB available, rank 1 7.91 GiB of
   116.85 GiB. Model weights are 98.95 GiB per rank.
-- Boot: the two-node world reached READY at 402 s; the 189.13 GiB Engram tables are
+- Boot: the first two-node boot reached READY at 402 s; a later boot of the clean
+  release reached READY in 44 s with the pages warm. The 189.13 GiB Engram tables are
   mmap'ed from the base snapshot. The graph engine left 4.27 GiB (rank 0) and
   8.13 GiB (rank 1) of device memory free.
 - First completion on the booted world: 38 prompt tokens and 24 generated tokens in
@@ -169,11 +171,17 @@ Engine results (2026-12-16):
   acceptance p1 88%, p2 75%, p3 33%, p4 50%, p5 100%). A 14-token prompt answered
   `2+2` with `4` with thinking disabled. These are first-run observations, not a
   benchmark row.
-- The new dsv41 `exl3_1214` unit/loader/engram/model/forward/decode/tp/engine
-  variants and the EXL3 MoE/GEMV kernel tests pass; the full ctest run is in
-  progress. The transcript battery against a named reference and any performance
-  measurement are not done yet. Fabric evidence: `dgpp-cluster down` reported
-  identical op-stream md5s across both ranks
+- Clean full gate (the committed tree `225edb02`, release `0.4.6+g225edb02d1a6`):
+  `cmake --preset ci -DDGPP_ENABLE_VIDEO=OFF`, all targets built, `ctest -j 1` on the
+  idle GPU — 99% passed, 2 of 523 failed: `minimax_native_attention_test` and
+  `minimax_native_moe_test`, both `ModuleNotFoundError: torch` (the dev venv has no
+  optional PyTorch); the MiMo tokenizer/chat-template tests skip because the store
+  does not cache MiMo. The dsv41 `exl3_1214` unit/loader/engram/model/forward/decode/
+  tp/engine suites and the EXL3 MoE/GEMV kernel tests pass. Both ranks are alive on the
+  clean release; `/v1/models` serves the pack at 524,288 context, text only, and `2+2`
+  answered `4` with thinking disabled. The transcript battery against a named
+  reference and any performance measurement are not done yet. Fabric evidence:
+  `dgpp-cluster down` reported identical op-stream md5s across both ranks
   (`3769ec280c63bb93fa7cf8174f4d3b5f`).
 
 ## License and attribution

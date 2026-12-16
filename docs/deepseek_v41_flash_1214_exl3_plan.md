@@ -137,7 +137,15 @@ the operator's side, as for the 1017 EXL3 kit.
   (38 prompt / 24 generated) took 0.6 s (prefill 218 ms, decode 58.6 tok/s, MTP
   accept p1 88% p2 75% p3 33% p4 50% p5 100%); `2+2` answered `4` with thinking
   disabled. The new dsv41 `exl3_1214` variants and the EXL3 MoE/GEMV kernel tests
-  pass; the full 523-case ctest is running. `dgpp-cluster down` reported
-  identical op-stream md5s across both ranks (`3769ec280c63bb93fa7cf8174f4d3b5f`).
-  The transcript battery and performance measurements, the upstream PR and the
-  store kit remain.
+  pass. `dgpp-cluster down` reported identical op-stream md5s across both ranks
+  (`3769ec280c63bb93fa7cf8174f4d3b5f`).
+- 2026-12-16: clean full gate on the committed tree `225edb02` (based on upstream
+  `ebb753ab`): `cmake --preset ci -DDGPP_ENABLE_VIDEO=OFF` built all targets
+  (BUILD_RC=0), `ctest -j 1` on the idle GPU passed 99% (2 of 523 failed:
+  `minimax_native_attention_test` and `minimax_native_moe_test`, both missing the
+  optional torch in the dev venv; the MiMo tokenizer/chat-template tests skip
+  because the store does not cache MiMo). The clean release is
+  `0.4.6+g225edb02d1a6`; a boot of it reached READY in 44 s (the first boot took
+  402 s). Both ranks are alive; `/v1/models` serves the pack at 524,288 context,
+  text only, and `2+2` answers `4` with thinking disabled. The transcript battery
+  and performance measurements, the upstream PR and the store kit remain.
