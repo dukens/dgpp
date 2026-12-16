@@ -16,6 +16,7 @@ change again, keep each row's recorded configuration with its numbers.
 
 | Measurement set | Date (UTC) | Source revision | Scope |
 |---|---|---|---|
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2026-12-16 | `44edf0b5` (binary `88599ad159b8ea71`, release `0.4.6+g225edb02d1a6`) | Two-node template as shipped, one `serve_campaign.py run` (16:36–18:07 UTC): five classes at C1/C2/C4/C8, twelve cold prefill probes at 512/2K/8K/32K, the context matrix to the 524,288-token pool's limit, the 564-item quality set at two slots, the API, greedy-transcript and isolation checks, the plain boot and the six mode boots (plain and fixed DSpark depths 1–5). All eight launches passed the binary, `VmSwap` and operation-stream checks; the site's systemd user scope terminates the peer rank during the resident-image load, so the launches were direct (`--no-swap-scope`), with per-rank `VmSwap` zero at both checks. The template ships the 1214 family's initial verify-schedule constants (5.2 / 31.1 ms); the fixed-depth mode rows measure this pack's curve. |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 2026-12-16 | `719572f06d5c` (binary `63e0786e84634b24`) | Four-node template as shipped, one `serve_campaign.py run` (01:41–02:41 UTC). Per-request DSpark, plain comparison and fixed depths 1–5. All eight launches passed the binary, swap and operation-stream checks. |
 | Qwen4-35B-A3B FP8 | 2026-12-10 | `8ac256de` (binary `98d33db6e6a75c33`) | The one-node and two-node templates as shipped, every row from one `serve_campaign.py run` per template (one node 12:02 to 12:40 UTC, two nodes 12:40 to 13:10): five classes at C1/C2/C4/C8, twelve cold prefill probes, the context matrix to 512K, the 564-item quality set at eight slots, the API check, the transcript checks with a boot without the draft layer, and the plain and fixed-depth mode boots. The checkpoint's MTP layer at a fixed depth, two drafts a pass on one node and three on two |
 | Ergo EXL3 3.08 bpw v2 | 2026-12-15 | `27cf659b2d6f` + Ergo changes in `ec1caecd2d5f` (binary `1d77400e5c898fe0`) | Four nodes, one `serve_campaign.py run` (19:39–21:56 UTC). Adaptive DSpark at C1/C2/C4/C8, twelve cold probes, six context buckets through 512K, 564 quality items, API and transcript checks, and plain, full-seven and BF16 KV controls |
@@ -208,6 +209,23 @@ and matching operation streams at teardown. All 225 serving responses
 matched the December 15 run in text, token count and finish reason.
 See the [comparison and profile](model_cards/DeepSeek-V4.1-Flash-1214.md#four-node-performance).
 
+The two-node DeepSeek-V4.1-Flash-1214 EXL3 2.9 bpw run used the pack's
+snapshot `40b48425604a06314c4da7c33961719539d16ff0` and the base 1214
+release's Engram tables. Two slots shared 524,288 KV tokens. Each rank
+reused its resident image and mapped both Engram tables from the base
+snapshot. The 12 cold prefill probes and the first request in each of the
+six context buckets reported zero cached tokens. The median for the
+shortest prefill target (512 tokens) was 0.629 s. The fabric was otherwise
+idle, and the site's serving model was down for the window and restored
+once after the run. All eight launches ran the recorded binary with
+`VmSwap` zero at both checks and matching operation streams at teardown;
+the launches were direct (`--no-swap-scope`) because the site's systemd
+user scope terminates the peer rank during the resident-image load. The
+plain boot's transcripts matched the default's in 5/5 classes, the API
+checks passed 9/9, the isolation verdict was identical, and the quality
+set read 160/164 HumanEval, 292/300 GSM8K and 100/100 extraction. See the
+[measured section](model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md#measured-2026-12-16-two-nodes-the-campaign-of-record).
+
 <!-- BEGIN serving -->
 
 | Model / weights | Nodes | Options | C1 decode tok/s | C2 decode tok/s | C4 decode tok/s | C8 decode tok/s | Cold prefill s: ~2K / ~8K / ~32K |
@@ -240,6 +258,7 @@ See the [comparison and profile](model_cards/DeepSeek-V4.1-Flash-1214.md#four-no
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 41.8–78.2 | — | — | — | 1.472 / 4.946 / 19.545 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 53.5–89.4 | 75.5–121.9 | 94.7–130.3 | 83.8–139.0 | 1.006 / 2.638 / 10.024 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 66.1–119.2 | 93.3–167.5 | 127.9–179.5 | 160.9–219.2 | 0.879 / 2.498 / 10.731 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 46.8–95.7 | 69.6–124.1 | 67.2–113.6 | 66.7–113.8 | 2.554 / 9.748 / 41.572 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 70.1–134.2 | 95.7–182.4 | 127.8–206.6 | 165.0–247.7 | 1.188 / 3.446 / 13.331 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 40.8–73.6 | — | — | — | 2.006 / 7.586 / 36.786 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 65.7–128.2 | — | — | — | 1.309 / 5.226 / 27.327 |
@@ -301,6 +320,7 @@ Request wall throughput, the service-level view: total completed output over the
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 40.8–73.7 | 62.4–102.2 | 78.8–111.2 | 67.1–97.9 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 52.0–84.6 | 73.4–115.8 | 92.2–125.2 | 81.7–132.7 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 63.8–110.9 | 90.4–156.3 | 123.7–170.8 | 155.8–209.1 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 45.2–88.4 | 67.4–115.9 | 64.9–106.5 | 64.3–106.3 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 67.6–124.3 | 92.9–170.4 | 124.3–195.6 | 160.3–235.8 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 39.5–68.6 | 54.0–93.0 | 68.2–101.4 | 65.7–97.3 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 63.1–117.2 | 89.8–157.7 | 120.9–169.3 | 109.5–158.0 |
@@ -410,6 +430,7 @@ a row exactly.
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 6 | 1,048,576 | FP4 blocks / FP8 window | 14 | 0 / 0 | DSpark adaptive ≤4 | — |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 6 | 1,048,576 | FP4 blocks / FP8 window | 14 | adaptive (default) | DSpark adaptive ≤4 | [JSON](../deploy/cluster_deepseek-v4.1-flash-1017_mxfp4-fp8_w4.example.json) |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 8 | 1,048,576 | FP4 blocks / FP8 window | 14 | adaptive (default) | DSpark 0–5 per request | [JSON](../deploy/cluster_deepseek-v4.1-flash-1214_mxfp4-fp8_w4.example.json) |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 2 | 524,288 | FP4 blocks / FP8 window | 3 | adaptive (default) | DSpark 0–5 per request | [JSON](../deploy/cluster_deepseek-v4.1-flash-1214_exl3-2.9bpw_w2.example.json) |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 16 | 1,048,576 | FP4 blocks / FP8 window | 14 | adaptive (default) | DSpark adaptive ≤5 | [JSON](../deploy/cluster_deepseek-v4.1-flash-1017_exl3-3.5bpw_w4.example.json) |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 4 | 1,048,576 | BF16 (quantized values) | 8 | 256 / 4,096 | DSpark adaptive ≤5 | — |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 6 | 1,048,576 | BF16 (quantized values) | 14 | 256 / 4,096 | DSpark adaptive ≤5 | — |
@@ -500,6 +521,12 @@ depth applies once their confidence is available.
 
 ### Validity
 
+The 2026-12-16 two-node 1214 EXL3 set records a site limitation: its host's
+systemd user scope terminates the peer rank during the resident-image load,
+so its launches were direct (`--no-swap-scope`). The campaign's per-rank
+`VmSwap` and binary-hash checks read clean before and after, and the
+measurement-set Scope records the limitation.
+
 A row set is valid when, recorded beside the cells: the source revision and the binary's hash (one binary for a comparison set; a change that cannot touch a row's path may be noted instead of re-measured); the resolved deployment; every rank's swap at zero and its binary the one under test, before and after the measurements (the ranks run in the launcher's swap-limited scopes, `DGPP_NO_SWAP=1`); zero cached tokens in every cold probe; the ranks' operation streams identical at teardown. The fabric is otherwise idle: no build, no bench and no other world on any node while a row set runs, and production is down for the window and restored once after it. The template's memory plan must leave room at listening (a one-node boot ends 6–8 GiB below its plan, two nodes 4–5, four nodes 2): a rank that swaps invalidates the set.
 
 ### Reporting
@@ -540,6 +567,7 @@ Engine tokens/s, greedy; median of three repetitions.
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 41.8 | 65.0 | 78.2 | 62.9 | 46.2 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 53.5 | 80.0 | 89.4 | 87.5 | 55.0 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 68.1 | 104.2 | 119.2 | 94.9 | 66.1 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 49.2 | 75.3 | 95.7 | 76.4 | 46.8 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 70.7 | 92.0 | 134.2 | 111.4 | 70.1 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 40.8 | 62.1 | 73.6 | 58.8 | 43.8 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 65.7 | 114.5 | 128.2 | 94.8 | 70.8 |
@@ -618,6 +646,7 @@ C1 engine tokens/s; each range spans the five class medians. **MTP1**, **MTP2** 
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | DSpark adaptive ≤4 | 31.3–32.2 | 39.1–47.1 | 43.0–61.7 | 40.2–69.9 | — | 35.1–85.0 | 41.8–78.2 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | DSpark adaptive ≤4 | 41.7–41.9 | 50.2–59.5 | 50.1–76.5 | 47.8–82.6 | — | 39.6–96.7 | 53.5–89.4 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | DSpark 0–5 per request | 46.2–48.0 | 57.4–69.2 | 62.9–89.4 | 63.9–104.2 | 61.1–119.3 | 57.3–119.2 | 66.1–119.2 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | DSpark 0–5 per request | 35.1–35.1 | 43.8–53.2 | 46.8–68.6 | 46.2–82.0 | 42.2–87.6 | 39.5–96.5 | 46.8–95.7 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | DSpark adaptive ≤5 | 52.6–53.0 | 65.0–76.6 | 69.2–99.3 | 67.0–110.9 | — | 58.3–135.1 | 70.1–134.2 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | DSpark adaptive ≤5 | 29.6–29.8 | 37.5–43.5 | 40.6–56.8 | 39.3–64.0 | — | 33.1–75.8 | 40.8–73.6 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | DSpark adaptive ≤5 | 43.6–44.0 | 59.4–69.2 | 64.5–88.3 | 63.3–106.0 | — | 57.2–128.7 | 65.7–128.2 |
@@ -759,6 +788,7 @@ These are the original campaigns' quality results, retained separately from the 
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 128K compressed KV, 6 slots | 160/164 | 296/300 | 100/100 | 0 | 0 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 157/164 | 295/300 | 100/100 | 4 | — |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 157/164 | 293/300 | 100/100 | 7 | 4 (3 pass) |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 160/164 | 292/300 | 100/100 | 5 | 2 (1 pass) |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 160/164 | 295/300 | 100/100 | 6 | 5 (3 pass) |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 141/164 | 295/300 | 100/100 | 0 | 0 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 139/164 | 296/300 | 100/100 | 0 | 0 |
@@ -871,6 +901,7 @@ DeepSeek-V4's strict HumanEval scores count responses with unclosed code fences 
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 128K compressed KV, 6 slots | 5/5 | 5/5 classes | identical |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 9/9 | 5/5 classes | identical |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 9/9 | 5/5 classes | identical |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 9/9 | 5/5 classes | identical |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 9/9 | 5/5 classes | identical |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 6/6 | 5/5 classes | identical |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 6/6 | 5/5 classes | identical |
@@ -901,7 +932,7 @@ DeepSeek-V4's strict HumanEval scores count responses with unclosed code fences 
 | Plain/default greedy match | All three repetitions in both modes produced identical text and token counts for a class |
 | Solo/batched greedy text | Exact transcript agreement for the recorded workload; floating-point reduction order can change with batch shape |
 
-Recorded operation streams matched for 54/54 launches in the original campaign, 11/11 in MiMo, 12/12 in DeepSeek-V4, 8/8 in the 2026-10-17/18 Qwen3.8-27B refresh, 2/2 in the 2026-10-18 DeepSeek-V4.1-Flash-1017 set, 7/7 in the 2026-10-23 DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw set (the template, its plain boot and the five mode boots), and 4/4 in the 2026-11-05 MiniMax adaptive set (the template, its plain transcript boot and two timing controls). Single-node launches have only one stream.
+Recorded operation streams matched for 54/54 launches in the original campaign, 11/11 in MiMo, 12/12 in DeepSeek-V4, 8/8 in the 2026-10-17/18 Qwen3.8-27B refresh, 2/2 in the 2026-10-18 DeepSeek-V4.1-Flash-1017 set, 7/7 in the 2026-10-23 DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw set (the template, its plain boot and the five mode boots), 4/4 in the 2026-11-05 MiniMax adaptive set (the template, its plain transcript boot and two timing controls), and 8/8 in the 2026-12-16 DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw set (the template, its plain boot and the six mode boots). Single-node launches have only one stream.
 
 Later checks do not replace the historical verdicts above.
 
@@ -993,6 +1024,7 @@ The original matrix refresh fixed the three bottlenecks below. The completion ca
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 1,048,576 | 18.712 | 50.91 | 57.6 | 53.27 | 54.4 | 54.96 | 51.6 | 56.26 | 49.3 | 59.85 | 46.3 | 66.60 | 44.0 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 1,048,576 | 9.684 | 43.12 | 73.0 | 44.82 | 72.9 | 45.64 | 69.5 | 48.49 | 64.9 | 51.99 | 53.3 | 60.35 | 51.5 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 1,048,576 | 10.349 | 35.80 | 114.1 | 39.36 | 92.6 | 41.00 | 90.1 | 40.93 | 85.3 | 44.47 | 84.3 | 47.18 | 67.6 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 524,288 | 27.882 | 47.12 | 67.7 | 52.62 | 71.3 | 55.45 | 68.6 | 56.27 | 58.9 | 55.38 | 58.3 | 61.49 | 58.4 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 1,048,576 | 12.470 | 34.70 | 91.2 | 37.80 | 95.0 | 38.14 | 85.7 | 40.67 | 81.4 | 44.39 | 74.6 | 52.38 | 65.8 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 1,048,576 | 35.319 | 57.83 | 53.7 | 62.48 | 50.4 | 64.37 | 48.4 | 67.13 | 44.7 | 70.41 | 41.6 | 80.99 | 39.9 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 1,048,576 | 26.237 | 36.17 | 83.9 | 39.58 | 88.3 | 41.08 | 79.6 | 44.85 | 75.1 | 49.41 | 70.7 | 58.80 | 66.4 |
@@ -1053,6 +1085,7 @@ Engine prefill seconds at each context bucket, one uncached sample per cell:
 | DeepSeek-V4.1-Flash MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 0.294 | 18.712 | 40.931 | 105.382 | 367.554 | 1908.016 |
 | DeepSeek-V4.1-Flash-1017 MXFP4/FP8 | 4 | 1M compressed KV, 6 slots | 0.263 | 9.684 | 19.999 | 43.577 | 103.139 | 301.219 |
 | DeepSeek-V4.1-Flash-1214 MXFP4/FP8 | 4 | 1M compressed KV, 8 slots | 0.175 | 10.349 | 19.634 | 43.102 | 102.367 | 302.575 |
+| DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw | 2 | 512K compressed KV, 2 slots | 0.247 | 27.882 | 57.660 | 118.330 | 252.816 | 624.499 |
 | DeepSeek-V4.1-Flash-1017 EXL3 3.5bpw | 4 | 1M compressed KV, 16 slots | 0.272 | 12.470 | 25.652 | 54.885 | 125.507 | 345.781 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 2 | 1M BF16 KV, 4 slots | 0.281 | 35.319 | 89.437 | 265.781 | 984.962 | 4679.601 |
 | DeepSeek-V4-Flash MXFP4/FP8 | 4 | 1M BF16 KV, 6 slots | 0.190 | 26.237 | 70.847 | 225.675 | 897.362 | 4473.733 |
@@ -1160,6 +1193,28 @@ python3 scripts/serve_campaign.py run \
 python3 scripts/serve_campaign.py rows "$out" \
   --label "DeepSeek-V4.1-Flash-1214 MXFP4/FP8" --nodes 4 \
   --options "1M compressed KV, 8 slots"
+```
+
+For the two-node EXL3 re-pack, the same row set runs on its own template
+(after the pack's k-map augmentation and with `engine.engram_source` naming
+the base release, as the [model card](model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md#prepare-the-checkpoint)
+describes). The quality phase executes generated Python for HumanEval; use an
+isolated environment.
+
+```bash
+out="benchmarks/results/flash-1214-exl3-$(date -u +%Y%m%d-%H%M%S)"
+python3 scripts/serve_campaign.py run \
+  --config deploy/cluster_deepseek-v4.1-flash-1214_exl3-2.9bpw_w2.example.json \
+  --bin build-release/dgpp-serve --port 18124 --out "$out" \
+  --probe-tag flash1214exl3-w2 --mode plain=--no-mtp \
+  --mode ds1="--mtp-depth 1 --no-mtp-schedule" \
+  --mode ds2="--mtp-depth 2 --no-mtp-schedule" \
+  --mode ds3="--mtp-depth 3 --no-mtp-schedule" \
+  --mode ds4="--mtp-depth 4 --no-mtp-schedule" \
+  --mode ds5="--mtp-depth 5 --no-mtp-schedule"
+python3 scripts/serve_campaign.py rows "$out" \
+  --label "DeepSeek-V4.1-Flash-1214 EXL3 2.9bpw" --nodes 2 \
+  --options "512K compressed KV, 2 slots"
 ```
 
 For Ergo v2, include all three decode controls in the same campaign.

@@ -13,9 +13,13 @@ project procedures and design guidance live in `docs/`.
   `k_weight` through the existing checked conversion. The k-map schema carries
   per-layer attention widths and per-matrix shared-expert widths, and the
   decode dispatch adds the matching EXL3 template instantiations. No new
-  engine keys. The header census is complete; engine validation (real-pack
-  bind check, fixtures, boot, transcripts and benchmarks) is in progress. See
-  the [model card](docs/model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md).
+  engine keys. The header census is complete; the engine validation (real-pack
+  bind check, fixtures, boot, clean full gate, transcript battery and the two-node
+  benchmark campaign) is complete. The [benchmark rows](docs/benchmarks.md) and the
+  card's measured section record the campaign (source `44edf0b5`, binary
+  `88599ad159b8ea71`; the verify-schedule constants remain the 1214 family's
+  initial values, with the pack's fixed-depth curve in the campaign). See the
+  [model card](docs/model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md).
 - **DeepSeek-V4.1-Flash-1214 serves eight active requests on four Sparks.**
   The [template](deploy/cluster_deepseek-v4.1-flash-1214_mxfp4-fp8_w4.example.json)
   retains all six draft-depth choices. Update every rank before using

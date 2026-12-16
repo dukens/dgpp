@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash-1214 in EXL3 2.9 bpw (LibertAIDAI pack) — plan and record (2026-12-16)
 
-Status: in progress. The checkpoint census and format contract below come from the
+Status: ported and validated on the branch; the upstream PR and the store kit remain. The checkpoint census and format contract below come from the
 pack's `exl3_k_map.json`, `quantization_config.json` (47,005 tensor groups) and
 safetensors headers read over HTTP range requests, and from the base checkpoint's
 Engram shards. Numbers that are not measured on the fabric say so.
@@ -148,4 +148,13 @@ the operator's side, as for the 1017 EXL3 kit.
   `0.4.6+g225edb02d1a6`; a boot of it reached READY in 44 s (the first boot took
   402 s). Both ranks are alive; `/v1/models` serves the pack at 524,288 context,
   text only, and `2+2` answers `4` with thinking disabled. The transcript battery
-  and performance measurements, the upstream PR and the store kit remain.
+  and the benchmark campaign are complete: source `44edf0b5`, binary
+  `88599ad159b8ea71` (`0.4.6+g225edb02d1a6`), one `serve_campaign.py run`
+  (16:36–18:07 UTC) with the plain boot and the six mode boots; the row set is in
+  [docs/benchmarks.md](benchmarks.md) and the card's measured section, with every
+  rank at `VmSwap` zero before and after, zero cached tokens, 8/8 matching
+  operation streams, 5/5 plain/default transcripts, 9/9 API checks, isolation
+  identical, and quality 160/164 HumanEval / 292/300 GSM8K / 100/100 extraction.
+  The launches were direct (`--no-swap-scope`) because the site's systemd user
+  scope terminates the peer rank during the resident-image load. The upstream PR
+  and the store kit remain.

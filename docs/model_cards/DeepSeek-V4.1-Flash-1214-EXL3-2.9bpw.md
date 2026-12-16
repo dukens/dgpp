@@ -86,7 +86,9 @@ two request slots, a 524,288-token KV pool, a 3 GiB prefix cache and the
 five-draft DSpark block with the per-request verify schedule. The template
 starts with bounded prefill, the checkpoint's 512 index selections per
 query and a 32,768-token default output budget. The template's MTP timing
-values are initial values, not measurements. The template sets
+values are the 1214 family's initial values, not measurements on this pack; the
+fixed-depth mode rows in the measured section below give the pack's curve. The
+template sets
 `engine.engram_source: "deepseek-ai/DeepSeek-V4.1-Flash-1214"`; that
 repository must be in every node's model cache, and its shards 47 and 48
 supply the Engram tables. The base release's `dgpp_engram_tables.json`
@@ -94,8 +96,8 @@ sidecar serves unchanged.
 
 The pack is 196.54 GiB, or about 98.3 GiB of weights per rank at world 2
 before the KV pool, the prefix cache and the workspaces. The template's
-memory plan and the largest context it fits at its slot count are to be
-recorded with the validation below.
+memory plan is in the validation below; the 512K context matrix in the measured
+section reaches 523,795 prompt tokens.
 
 ## Prepare the checkpoint
 
@@ -140,8 +142,9 @@ release.
 ## Validation
 
 The checkpoint-header census and the engine validation (bind check, memory plan,
-world-2 boot, clean full build and ctest) are complete. The transcript battery and
-performance measurement remain.
+world-2 boot, clean full build and ctest) are complete; the transcript battery and
+the benchmark campaign are in the [measured section](#measured-2026-12-16-two-nodes-the-campaign-of-record)
+below.
 
 The census read all 45 shards and matched 192,474 tensors, 47,894 of them
 EXL3 matrices, against the binding: every width and dtype matched. It
@@ -169,8 +172,8 @@ Engine results (2026-12-16):
 - First completion on the booted world: 38 prompt tokens and 24 generated tokens in
   0.6 s (prefill 218 ms, decode 58.6 tok/s, 49 ms/pass, 2.88 tok/pass; MTP
   acceptance p1 88%, p2 75%, p3 33%, p4 50%, p5 100%). A 14-token prompt answered
-  `2+2` with `4` with thinking disabled. These are first-run observations, not a
-  benchmark row.
+  `2+2` with `4` with thinking disabled. These are first-run observations; the
+  measured row set is below.
 - Clean full gate (the committed tree `225edb02`, release `0.4.6+g225edb02d1a6`):
   `cmake --preset ci -DDGPP_ENABLE_VIDEO=OFF`, all targets built, `ctest -j 1` on the
   idle GPU — 99% passed, 2 of 523 failed: `minimax_native_attention_test` and
@@ -179,10 +182,60 @@ Engine results (2026-12-16):
   does not cache MiMo. The dsv41 `exl3_1214` unit/loader/engram/model/forward/decode/
   tp/engine suites and the EXL3 MoE/GEMV kernel tests pass. Both ranks are alive on the
   clean release; `/v1/models` serves the pack at 524,288 context, text only, and `2+2`
-  answered `4` with thinking disabled. The transcript battery against a named
-  reference and any performance measurement are not done yet. Fabric evidence:
+  answered `4` with thinking disabled. The transcript battery and the benchmark
+  campaign are in the measured section below. Fabric evidence:
   `dgpp-cluster down` reported identical op-stream md5s across both ranks
   (`3769ec280c63bb93fa7cf8174f4d3b5f`).
+
+## Measured (2026-12-16, two nodes): the campaign of record
+
+The full row set of [benchmarks](../benchmarks.md) on source `44edf0b5`, binary
+`88599ad159b8ea71` (`0.4.6+g225edb02d1a6`), the two-node template as shipped (the
+524,288-token pool, two slots, the per-request DSpark block up to depth 5 and the
+1214 family's initial 5.2 / 31.1 ms verify-schedule constants), in one
+`serve_campaign.py run` (16:36–18:07 UTC) with the plain boot and the six mode
+boots: five classes at C1/C2/C4/C8, three cold probes each at 512/2K/8K/32K, the
+context matrix through 512K, the 564-item quality set at two slots, the API,
+greedy-transcript and isolation checks. Every rank at `VmSwap` zero before and
+after, zero cached tokens in the 12 cold probes, matching operation streams in
+8/8 launches, the plain boot's transcripts identical to the default's in 5/5
+classes, 9/9 API checks, isolation identical. The launches were direct
+(`--no-swap-scope`): this site's systemd user scope terminates the peer rank during
+the resident-image load; the campaign's per-rank `VmSwap` and binary-hash checks at
+both ends passed. The site's serving model was down for the window and restored
+once after the run.
+
+| | EXL3 2.9 bpw, two slots (`88599ad159b8ea71`) |
+|---|---|
+| C1 decode tok/s (prose / code / JSON / math / chat) | 49.2 / 75.3 / 95.7 / 76.4 / 46.8 |
+| Decode tok/s by concurrency, C1 / C2 / C4 / C8 | 46.8–95.7 / 69.6–124.1 / 67.2–113.6 / 66.7–113.8 |
+| Wall tok/s, C1 / C2 / C4 / C8 | 45.2–88.4 / 67.4–115.9 / 64.9–106.5 / 64.3–106.3 |
+| Cold prefill s, 512 / 2K / 8K / 32K | 0.630 / 2.554 / 9.748 / 41.573 |
+| Context decode ms a pass (tok/s), short / 32K / 64K / 128K / 256K / 512K | 47.12 (67.7) / 52.62 (71.3) / 55.45 (68.6) / 56.27 (58.9) / 55.38 (58.3) / 61.49 (58.4) |
+| Context prefill s, short / 32K / 64K / 128K / 256K / 512K | 0.247 / 27.882 / 57.660 / 118.330 / 252.816 / 624.499 |
+| Decode modes, C1 tok/s: plain / DSpark 1 / 2 / 3 / 4 / 5 / adaptive | 35.1–35.1 / 43.8–53.2 / 46.8–68.6 / 46.2–82.0 / 42.2–87.6 / 39.5–96.5 / 46.8–95.7 |
+| HumanEval / GSM8K / extraction | 160/164 / 292/300 / 100/100 |
+
+Quality: HumanEval 160/164, GSM8K 292/300 and extraction 100/100 at two slots.
+Five responses reached the 2,048-token cap (four HumanEval, one GSM8K); the
+8,192-token retry completed two (both HumanEval), one passing. The plain boot's
+five greedy transcripts matched the default's in every class, the API checks read
+9/9 and the isolation verdict was identical. The two-node pack is level with the
+four-node 1214 MXFP4/FP8 release's 157/164, 293/300 and 100/100 within the sets'
+band.
+
+The decode modes: the per-request schedule reaches 46.8–95.7 tok/s at C1; the
+fixed depth 5 39.5–96.5, depth 4 42.2–87.6, depth 3 46.2–82.0, depth 2 46.8–68.6
+and depth 1 43.8–53.2, against 35.1 for plain decode. The template ships the 1214
+family's initial schedule constants (5.2 / 31.1 ms); these fixed-depth rows
+measure the pack's own curve. Tuning the constants to it is a follow-up (the 1017
+EXL3 pack measured its own 2.95 / 19.9 ms).
+
+The 512K context bucket's 523,795-token prompt cold-prefills in 624.5 s and decodes
+at 58.4 tok/s; the 12 cold prefill probes and the first request in each of the six
+context buckets all reported zero cached tokens. The two-slot 512K template is the
+memory-plan fit recorded in the validation; a larger pool or more slots needs a
+measured plan.
 
 ## License and attribution
 
