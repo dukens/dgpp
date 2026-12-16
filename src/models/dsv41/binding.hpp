@@ -109,6 +109,10 @@ struct Dsv41BindReport {
   size_t exl3_matrices = 0;     // EXL3 trellis matrices (the pack: every projection, expert and the head)
   size_t engram_tables = 0;
   size_t skipped = 0;           // vision tensors present
+  // Draft gate.bias_vl tensors absent from the pack: the loader never reads
+  // them and a text-only draft has no vision branch (the 1214 EXL3 pack
+  // drops the base's three). Counted, not an error.
+  size_t optional_missing = 0;
   std::vector<std::string> errors;
   // Tensors of backbone layers beyond the config's stack (a truncated
   // diagnostic forward over the first layers): counted, not errors.

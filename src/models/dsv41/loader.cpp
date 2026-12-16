@@ -452,6 +452,51 @@ struct Dsv41LoaderFamily::Builder : WeightBuilder<Dsv41ExpectedTensor> {
     note_read(e, n * 2);
     return dst;
   }
+  // Column ranges [(start, count)] of an F16 matrix as bf16, packed in
+  // order; every value is checked bf16-exact like load_f16_as_bf16_checked
+  // (the 1214 pack's Engram wkv is an F16 native at a width-16 map entry).
+  uint16_t* load_f16_as_bf16_col_ranges(const std::string& name,
+                                        const std::vector<std::pair<int64_t, int64_t>>& ranges) {
+    const Dsv41ExpectedTensor& e = expected(name);
+    if (e.dtype != DType::F16 || e.shape.size() != 2)
+      fail("'" + name + "' is not a two-dimensional F16 tensor");
+    const int64_t N = e.shape[0], K = e.shape[1];
+    int64_t cols = 0;
+    for (const auto& [start, count] : ranges) {
+      if (start < 0 || count <= 0 || start + count > K)
+        fail("F16 column slice of '" + name + "' is outside the matrix");
+      cols += count;
+    }
+    const size_t n = static_cast<size_t>(N) * static_cast<size_t>(cols);
+    uint16_t* dst = static_cast<uint16_t*>(bump.alloc(n * 2));
+    if (copy) {
+      const TensorInfo& t = source(name);
+      const uint16_t* src = static_cast<const uint16_t*>(t.data);
+      uint16_t* h = bump.host(dst);
+      for (int64_t r = 0; r < N; ++r) {
+        const uint16_t* row = src + static_cast<size_t>(r) * static_cast<size_t>(K);
+        uint16_t* outrow = h + static_cast<size_t>(r) * static_cast<size_t>(cols);
+        int64_t at = 0;
+        for (const auto& [start, count] : ranges) {
+          for (int64_t c = 0; c < count; ++c) {
+            uint16_t bits;
+            std::memcpy(&bits, row + start + c, 2);
+            const float v = fp16_bits_to_float(bits);
+            const uint16_t b = float_to_bf16_bits(v);
+            if (bf16_bits_to_float(b) != v)
+              fail("'" + name + "' holds an f16 value that is not bf16-exact (row " +
+                   std::to_string(r) + ", column " + std::to_string(start + c) +
+                   "); the loader does not round weights");
+            outrow[at + c] = b;
+          }
+          at += count;
+        }
+      }
+      consumed(t);
+    }
+    note_read(e, static_cast<size_t>(N) * static_cast<size_t>(cols) * 2);
+    return dst;
+  }
   // An F16 tensor widened to F32 (exact).
   float* load_f16_as_f32(const std::string& name) {
     const Dsv41ExpectedTensor& e = expected(name);
@@ -524,7 +569,10 @@ struct Dsv41LoaderFamily::Builder : WeightBuilder<Dsv41ExpectedTensor> {
         a.idx_wq_b_x = load_exl3(ip + "wq_b");
         a.idx_wp = load_f16_as_bf16_checked(ip + "weights_proj.weight");
         if (cfg.is_kv_source(layer)) {
-          a.idx_wk_x = load_exl3(ip + "wk");
+          if (cfg.exl3_indexer_wk_native(layer))
+            a.idx_wk = load_f16_as_bf16_checked(ip + "wk.weight");
+          else
+            a.idx_wk_x = load_exl3(ip + "wk");
           a.idx_k_norm = load_bf16(ip + "k_norm.weight");
         }
       }
@@ -638,9 +686,17 @@ struct Dsv41LoaderFamily::Builder : WeightBuilder<Dsv41ExpectedTensor> {
       ranges.emplace_back((static_cast<int64_t>(n) * cfg.engram_n_heads + geo.engram_head_begin) * hd,
                           static_cast<int64_t>(geo.engram_heads_local) * hd);
     if (cfg.weights_exl3) {
-      g.wkv_x = load_exl3_col_ranges(p + "wkv", ranges);
-      g.q_weight = load_f32_as_bf16_checked(p + "q_weight");
-      g.k_weight = load_f32_as_bf16_checked(p + "k_weight");
+      if (cfg.exl3_engram_native(layer))
+        g.wkv_bf16 = load_f16_as_bf16_col_ranges(p + "wkv.weight", ranges);
+      else
+        g.wkv_x = load_exl3_col_ranges(p + "wkv", ranges);
+      if (cfg.exl3.engram_qk_bf16) {
+        g.q_weight = load_bf16(p + "q_weight");
+        g.k_weight = load_bf16(p + "k_weight");
+      } else {
+        g.q_weight = load_f32_as_bf16_checked(p + "q_weight");
+        g.k_weight = load_f32_as_bf16_checked(p + "k_weight");
+      }
     } else {
       g.wkv = load_fp8_col_ranges(p + "wkv", ranges);
       g.q_weight = load_bf16(p + "q_weight");

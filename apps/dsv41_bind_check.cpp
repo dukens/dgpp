@@ -115,9 +115,10 @@ int run(int argc, char** argv) {
   }
 
   const dgpp::Dsv41BindReport rep = dgpp::dsv41_validate_text_binding(cfg, present, max_errors);
-  std::printf("binding: expected %zu | matched %zu (missing %zu, dtype %zu, shape %zu) | unexpected %zu | beyond stack %d\n",
-              rep.expected, rep.matched, rep.missing, rep.dtype_mismatch, rep.shape_mismatch, rep.unexpected,
-              rep.beyond_stack);
+  std::printf("binding: expected %zu | matched %zu (missing %zu, dtype %zu, shape %zu, optional %zu) | unexpected %zu "
+              "| beyond stack %d\n",
+              rep.expected, rep.matched, rep.missing, rep.dtype_mismatch, rep.shape_mismatch, rep.optional_missing,
+              rep.unexpected, rep.beyond_stack);
   std::printf("matrices: MXFP4 %zu | fp8 %zu | EXL3 %zu | Engram tables %zu | vision tensors skipped %zu\n",
               rep.fp4_matrices, rep.fp8_matrices, rep.exl3_matrices, rep.engram_tables, rep.skipped);
   for (const auto& err : rep.errors) std::printf("  error: %s\n", err.c_str());

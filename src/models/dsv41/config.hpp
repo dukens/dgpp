@@ -16,7 +16,9 @@
 // nibble first — + `X.scale` F8_E8M0 [N, K/32]), the Engram tables F8_E4M3
 // [rows, 256] + F8_E8M0 [rows, 8], everything else BF16 / F32. Nothing is
 // requantized: the engine consumes these bytes as they are (plan D2).
+#include <array>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -140,19 +142,46 @@ struct Dsv41TextConfig {
   struct Exl3Bits {
     std::vector<int> routed;  // [num_hidden_layers]
     std::vector<int> shared;  // [num_hidden_layers], shared_overrides applied
-    std::vector<int> engram;  // one per Engram layer, by ordinal
-    int attn = 6;             // wq_a, wq_b, wkv, wo_a slices, wo_b, the indexer wq_b, the compressors
-    int indexer_wk = 8;
+    // Optional per-layer shared-expert widths (w1, w2, w3); 0 = use `shared`.
+    // Schema v2's `shared_experts`; layer 29 of the 1214 pack is 4/5/4.
+    std::vector<std::array<int, 3>> shared_experts;
+    std::vector<int> engram;  // one per Engram layer, by ordinal (16 = native F16)
+    int attn = 6;             // default for the attention stack
+    // Optional per-layer per-site attention widths (schema v2 `attn`): one of
+    // wq_a, wq_b, wkv, wo_a, wo_b, compressor.wkv, compressor.wgate,
+    // indexer.wq_b. Absent = `attn`.
+    std::vector<std::map<std::string, int>> attn_sites;
+    int indexer_wk = 8;       // 16 = native F16
     int head = 6;
     int mtp = 6;              // every matrix under mtp.S.
+    bool engram_qk_bf16 = false;  // Engram q/k stored BF16 (default F32)
   };
   Exl3Bits exl3;
   // The width of a matrix class at layer l (a draft stage: mtp everywhere).
   int exl3_bits_attention(int l) const { return is_draft(l) ? exl3.mtp : exl3.attn; }
+  int exl3_bits_attention(int l, const std::string& site) const {
+    if (is_draft(l)) return exl3.mtp;
+    if (!exl3.attn_sites.empty()) {
+      const auto& m = exl3.attn_sites[static_cast<size_t>(l)];
+      const auto it = m.find(site);
+      if (it != m.end()) return it->second;
+    }
+    return exl3.attn;
+  }
   int exl3_bits_indexer_wk(int l) const { return is_draft(l) ? exl3.mtp : exl3.indexer_wk; }
   int exl3_bits_routed(int l) const { return is_draft(l) ? exl3.mtp : exl3.routed[static_cast<size_t>(l)]; }
   int exl3_bits_shared(int l) const { return is_draft(l) ? exl3.mtp : exl3.shared[static_cast<size_t>(l)]; }
+  int exl3_bits_shared(int l, int which) const {
+    if (is_draft(l)) return exl3.mtp;
+    if (which >= 0 && which < 3 && !exl3.shared_experts.empty()) {
+      const int b = exl3.shared_experts[static_cast<size_t>(l)][static_cast<size_t>(which)];
+      if (b != 0) return b;
+    }
+    return exl3.shared[static_cast<size_t>(l)];
+  }
   int exl3_bits_engram(int l) const { return exl3.engram[static_cast<size_t>(engram_index(l))]; }
+  bool exl3_engram_native(int l) const { return exl3_bits_engram(l) == 16; }
+  bool exl3_indexer_wk_native(int l) const { return exl3_bits_indexer_wk(l) == 16; }
   bool vision_present = false;
   Dsv41VisionConfig vision;
 

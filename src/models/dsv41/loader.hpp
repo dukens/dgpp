@@ -128,6 +128,7 @@ struct Dsv41EngramResident {
   int table_index = -1;                 // ordinal among the Engram layers
   QuantMatrix wkv;                   // fp8 [(hc + 1) * hidden, rows_local * head_dim]: this rank's K columns
   Exl3Matrix wkv_x;                     // the EXL3 pack's (the same K columns)
+  const uint16_t* wkv_bf16 = nullptr;   // the native-F16 pack's (same K columns, loaded as bf16)
   const uint16_t* q_weight = nullptr;   // bf16 [hc, hidden]
   const uint16_t* k_weight = nullptr;   // bf16 [hc, hidden]
 };
@@ -262,7 +263,7 @@ struct Dsv41LoaderFamily {
   static const char* who() { return "dsv41 loader"; }
   // 2 since 2026-10-23: the experts' intermediate slices alternate by parity
   // (exl3_expert_block_split), so an image of the one-rule layout is stale.
-  static uint64_t loader_format() { return 2; }
+  static uint64_t loader_format() { return 3; }
   static int max_layer(const Config& c) { return c.max_layer(); }
   static int main_layers(const Config& c) { return c.num_hidden_layers; }
   static std::vector<Expected> layer_table(const Config& c, int layer) {

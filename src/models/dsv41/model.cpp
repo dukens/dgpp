@@ -612,6 +612,7 @@ Dsv41EngramLayerWeights Dsv41Model::engram_view(const Dsv41EngramResident& e) co
   Dsv41EngramLayerWeights w;
   w.wkv = e.wkv;
   w.wkv_x = e.wkv_x;
+  w.wkv_bf16 = e.wkv_bf16;
   w.q_weight = e.q_weight;
   w.k_weight = e.k_weight;
   w.table_index = e.table_index;
@@ -984,6 +985,13 @@ void Dsv41Model::prefetch_attention_side(int layer, int rows) {
   prefetch_.open_window(stream_, 0, prefetch_.boundary_rate());  // the budget: engine.l2_prefetch_window_mib
   if (r.engram.present) {
     if (r.engram.wkv_x.tiles) prefetch_exl3(r.engram.wkv_x);
+    else if (r.engram.wkv_bf16) {
+      const size_t K = static_cast<size_t>(cfg_.engram_max_ngram_size - 1) *
+                       static_cast<size_t>(cfg_.engram_n_heads / world_) *
+                       static_cast<size_t>(cfg_.engram_head_dim);
+      const size_t N = static_cast<size_t>(cfg_.hc_mult + 1) * static_cast<size_t>(cfg_.hidden_size);
+      prefetch_bf16(r.engram.wkv_bf16, N * K * 2, rows);
+    }
     else prefetch_fp8(r.engram.wkv);
     return;
   }

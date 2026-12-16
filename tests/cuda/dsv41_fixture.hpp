@@ -84,11 +84,17 @@ inline const char* tiny_config_json() {
 }
 
 inline Dsv41TextConfig tiny_exl3_config();
+inline Dsv41TextConfig tiny_exl3_1214_config();
 // The fixture every dsv41 test builds: the fp8 / MXFP4 release stack, or
 // the EXL3 pack (tiny_exl3_config) under DGPP_DSV41_FIXTURE=exl3 — the
-// ctest `_exl3` variants run the same suites on the pack.
+// ctest `_exl3` variants run the same suites on the pack. The 1214 pack's
+// schema v2 layout (native F16 indexer wk / Engram wkv, BF16 Engram q/k,
+// mixed shared widths) is tiny_exl3_1214_config under
+// DGPP_DSV41_FIXTURE=exl3_1214.
 inline Dsv41TextConfig tiny_config() {
   if (const char* f = std::getenv("DGPP_DSV41_FIXTURE"); f && std::string(f) == "exl3") return tiny_exl3_config();
+  if (const char* f = std::getenv("DGPP_DSV41_FIXTURE"); f && std::string(f) == "exl3_1214")
+    return tiny_exl3_1214_config();
   const auto t = dgpp::minijson::parse(tiny_config_json());
   return Dsv41TextConfig::parse(t.root);
 }
@@ -148,6 +154,83 @@ inline Dsv41TextConfig tiny_exl3_config() {
   const auto t = dgpp::minijson::parse(tiny_exl3_config_json());
   const auto k = dgpp::minijson::parse(tiny_exl3_kmap_json());
   return Dsv41TextConfig::parse(t.root, &k.root);
+}
+
+// The tiny 1214 pack (docs/deepseek_v41_flash_1214_exl3_plan.md §1-2): the
+// same dimensions and layer schedule as tiny_exl3_config, with the schema v2
+// layout: attention 5 (layer 0 wq_a/wkv 6) and draft mtp 4, routed 3 (layers
+// 4-5: 2), shared 5 on most layers and 4 on layers 3-4 with layer 3's
+// shared_experts mixed w1/w3 4, w2 5 so the (2,4), (2,5), (3,4) and (3,5)
+// pairs all occur in decode, indexer wk native F16 on every kv source, Engram
+// wkv native F16 on both Engram layers, Engram q/k BF16, head 6.
+inline const char* tiny_exl3_1214_config_json() {
+  return R"json({
+ "architectures": ["DeepseekV41ForCausalLM"],
+ "model_type": "deepseek_v41",
+ "bos_token_id": 0, "eos_token_id": 1, "pad_token_id": 2,
+ "engram_table_dir": null,
+ "quantization_config": {"quant_method": "exl3", "version": "1.6.7", "avg_bits": 2.9, "head_bits": 6,
+                         "codebook": "mul1", "out_scales": "always", "mtp_bits": 4},
+ "text_config": {
+  "model_type": "deepseek_v41_text",
+  "vocab_size": 512, "hidden_size": 256, "moe_intermediate_size": 640,
+  "num_hidden_layers": 8, "num_attention_heads": 16, "num_key_value_heads": 1,
+  "head_dim": 512, "qk_rope_head_dim": 64, "q_lora_rank": 128, "o_lora_rank": 128, "o_groups": 4,
+  "hidden_act": "silu", "swiglu_limit": 10.0, "rms_norm_eps": 1e-20,
+  "max_position_embeddings": 4096, "sliding_window": 16,
+  "rope_theta": 10000.0, "compress_rope_theta": 160000.0,
+  "rope_scaling": {"rope_type": "yarn", "factor": 16.0, "original_max_position_embeddings": 256,
+                   "beta_fast": 32, "beta_slow": 1},
+  "num_nextn_predict_layers": 2,
+  "compress_ratios": [0, 0, 2, 2, 1, 1, 1, 1, 0, 0],
+  "kv_source_layer_ids": [2, 4], "index_source_layer_ids": [2, 4, 6],
+  "candidate_source_layer_id": 4, "candidate_topk_blocks": 2, "candidate_block_size": 8,
+  "index_n_heads": 32, "index_head_dim": 128, "index_topk": 16,
+  "hc_mult": 4, "hc_sinkhorn_iters": 20, "hc_eps": 1e-6,
+  "n_routed_experts": 8, "n_shared_experts": 1, "num_experts_per_tok": 2, "norm_topk_prob": true,
+  "routed_scaling_factor": 1.5, "scoring_func": "sqrtsoftplus", "topk_method": "noaux_tc",
+  "engram_layer_ids": [1, 3], "engram_num_embeddings": [1276, 2040], "engram_max_ngram_size": 4,
+  "engram_vocab_size": 16000, "engram_n_heads": 4, "engram_head_dim": 256, "engram_pad_token_id": 2,
+  "engram_compressed_vocab_size": 300,
+  "dspark_block_size": 5, "dspark_noise_token_id": 500, "dspark_target_layer_ids": [5, 6, 7],
+  "dspark_markov_rank": 32, "dspark_n_routed_experts": 4, "dspark_num_experts_per_tok": 2
+ }
+})json";
+}
+inline const char* tiny_exl3_1214_kmap_json() {
+  return R"json({
+ "schema_version": 2,
+ "codebook": "mul1", "mul1_multiplier": 2212286765, "mul1_marker_i32": -2082680531,
+ "num_hidden_layers": 8,
+ "routed": {"0": 3, "1": 3, "2": 3, "3": 3, "4": 2, "5": 2, "6": 3, "7": 3},
+ "shared": {"0": 5, "1": 5, "2": 5, "3": 4, "4": 4, "5": 5, "6": 5, "7": 5},
+ "shared_experts": {"3": {"w1": 4, "w2": 5, "w3": 4}},
+ "shared_overrides": {},
+ "attn_default": 5, "attn": {"0": {"wq_a": 6, "wkv": 6}},
+ "engram": {"1": 16, "3": 16},
+ "engram_qk_dtype": "BF16", "engram_wkv_native": "f16",
+ "indexer_wk_bits": 16, "indexer_wk_native": "f16",
+ "head_bits": 6, "mtp_bits": 4
+})json";
+}
+inline Dsv41TextConfig tiny_exl3_1214_config() {
+  const auto t = dgpp::minijson::parse(tiny_exl3_1214_config_json());
+  const auto k = dgpp::minijson::parse(tiny_exl3_1214_kmap_json());
+  return Dsv41TextConfig::parse(t.root, &k.root);
+}
+
+// The config and k-map the fixture writing helpers emit for a parsed config:
+// the 1214 schema v2 layout is recognised by its BF16 Engram q/k, the 1017
+// pack keeps its v1 map and the release its fp8 config.
+inline bool fixture_is_exl3_1214(const Dsv41TextConfig& cfg) {
+  return cfg.weights_exl3 && cfg.exl3.engram_qk_bf16;
+}
+inline const char* fixture_config_json(const Dsv41TextConfig& cfg) {
+  if (!cfg.weights_exl3) return tiny_config_json();
+  return fixture_is_exl3_1214(cfg) ? tiny_exl3_1214_config_json() : tiny_exl3_config_json();
+}
+inline const char* fixture_kmap_json(const Dsv41TextConfig& cfg) {
+  return fixture_is_exl3_1214(cfg) ? tiny_exl3_1214_kmap_json() : tiny_exl3_kmap_json();
 }
 
 inline bool has(const std::string& name, const char* needle) { return name.find(needle) != std::string::npos; }
@@ -216,6 +299,8 @@ inline std::vector<uint8_t> tensor_bytes(const Dsv41ExpectedTensor& e) {
     else if (is_embed) v = 0.3f * rng.normal3();
     else v = 0.05f * rng.normal3();  // projections, routers, indexers, compressors, gates
     if (e.dtype == dgpp::DType::BF16) {
+      // The release's BF16 tensors and the 1214 pack's BF16 Engram q / k
+      // weights (the fixture writes the rounded value directly).
       const uint16_t bits = float_to_bf16_bits(v);
       std::memcpy(&out[i * 2], &bits, 2);
     } else if (e.dtype == dgpp::DType::F32) {
@@ -229,8 +314,9 @@ inline std::vector<uint8_t> tensor_bytes(const Dsv41ExpectedTensor& e) {
       const float r = exl3_native ? dgpp::bf16_bits_to_float(float_to_bf16_bits(v)) : v;
       std::memcpy(&out[i * 4], &r, 4);
     } else if (e.dtype == dgpp::DType::F16) {
-      // The pack's F16 natives: bf16-exact values widened to f16 (the
-      // checked load's contract).
+      // The pack's F16 natives (routers, weights_proj, Markov / confidence
+      // and the 1214 indexer wk / Engram wkv): bf16-exact values widened to
+      // f16 (the checked load's contract).
       const uint16_t bits = dgpp::float_to_fp16_bits(dgpp::bf16_bits_to_float(float_to_bf16_bits(v)));
       std::memcpy(&out[i * 2], &bits, 2);
     } else {
@@ -260,7 +346,7 @@ inline void write_fixture(const Dsv41TextConfig& cfg, const std::string& dir, co
     const fs::path p = root / "exl3_k_map.json";
     std::FILE* f = std::fopen(p.c_str(), "wb");
     if (!f) throw std::runtime_error("cannot write exl3_k_map.json");
-    const char* k = tiny_exl3_kmap_json();
+    const char* k = fixture_kmap_json(cfg);
     std::fwrite(k, 1, std::strlen(k), f);
     std::fclose(f);
   }
@@ -299,7 +385,7 @@ inline void write_fixture(const Dsv41TextConfig& cfg, const std::string& dir, co
 }
 
 inline void write_fixture(const Dsv41TextConfig& cfg, const std::string& dir) {
-  write_fixture(cfg, dir, cfg.weights_exl3 ? tiny_exl3_config_json() : tiny_config_json());
+  write_fixture(cfg, dir, fixture_config_json(cfg));
 }
 
 // The pack's shape of the fixture: `dir` without the Engram tables (as the

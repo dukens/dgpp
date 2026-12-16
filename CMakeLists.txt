@@ -1635,12 +1635,16 @@ target_link_libraries(csa2_layer_test PRIVATE dgpp_models_csa2 dgpp_kernels CUDA
 dgpp_set_common(csa2_layer_test)
 add_test(NAME csa2_layer_test COMMAND csa2_layer_test)
 
-# The dsv41 suites run twice: on the fp8 / MXFP4 release fixture and, as
-# the `_exl3` variants, on the EXL3 pack fixture (DGPP_DSV41_FIXTURE=exl3,
-# tests/cuda/dsv41_fixture.hpp) from their own working directory.
+# The dsv41 suites run on the fp8 / MXFP4 release fixture and, as the
+# `_exl3` / `_exl3_1214` variants, on the 1017 and 1214 EXL3 pack fixtures
+# (DGPP_DSV41_FIXTURE=exl3 / exl3_1214, tests/cuda/dsv41_fixture.hpp) from
+# their own working directories.
 set(DSV41_EXL3_WORKDIR ${CMAKE_CURRENT_BINARY_DIR}/dsv41_exl3)
 file(MAKE_DIRECTORY ${DSV41_EXL3_WORKDIR})
 set(DSV41_EXL3_ENV ${CMAKE_COMMAND} -E env DGPP_DSV41_FIXTURE=exl3)
+set(DSV41_EXL3_1214_WORKDIR ${CMAKE_CURRENT_BINARY_DIR}/dsv41_exl3_1214)
+file(MAKE_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
+set(DSV41_EXL3_1214_ENV ${CMAKE_COMMAND} -E env DGPP_DSV41_FIXTURE=exl3_1214)
 
 add_executable(dsv41_engram_layer_test tests/cuda/dsv41_engram_layer_test.cpp)
 target_include_directories(dsv41_engram_layer_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests/cuda)
@@ -1649,6 +1653,8 @@ dgpp_set_common(dsv41_engram_layer_test)
 add_test(NAME dsv41_engram_layer_test COMMAND dsv41_engram_layer_test)
 add_test(NAME dsv41_engram_layer_test_exl3 COMMAND ${DSV41_EXL3_ENV} $<TARGET_FILE:dsv41_engram_layer_test>
          WORKING_DIRECTORY ${DSV41_EXL3_WORKDIR})
+add_test(NAME dsv41_engram_layer_test_exl3_1214 COMMAND ${DSV41_EXL3_1214_ENV} $<TARGET_FILE:dsv41_engram_layer_test>
+         WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
 
 add_executable(dsv41_model_test tests/cuda/dsv41_model_test.cpp)
 target_include_directories(dsv41_model_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests/cuda)
@@ -1657,6 +1663,8 @@ dgpp_set_common(dsv41_model_test)
 add_test(NAME dsv41_model_test COMMAND dsv41_model_test)
 add_test(NAME dsv41_model_test_exl3 COMMAND ${DSV41_EXL3_ENV} $<TARGET_FILE:dsv41_model_test>
          WORKING_DIRECTORY ${DSV41_EXL3_WORKDIR})
+add_test(NAME dsv41_model_test_exl3_1214 COMMAND ${DSV41_EXL3_1214_ENV} $<TARGET_FILE:dsv41_model_test>
+         WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
 
 # The forward against the python reference dump (numpy: the repo's .venv
 # when present, else the system python).
@@ -1729,6 +1737,7 @@ function(dsv41_forward_chain S FIXTURE_ENV)
 endfunction()
 dsv41_forward_chain("" "")
 dsv41_forward_chain("_exl3" "DGPP_DSV41_FIXTURE=exl3")
+dsv41_forward_chain("_exl3_1214" "DGPP_DSV41_FIXTURE=exl3_1214")
 set(DSV41_FORWARD_FIXTURE ${CMAKE_CURRENT_BINARY_DIR}/dsv41_forward_fixture)
 
 # The DeepSeek-V4.1 session surface: decode vs the re-forward, interleaved
@@ -1742,6 +1751,9 @@ set_tests_properties(dsv41_decode_test PROPERTIES DEPENDS dsv41_forward_fixture)
 add_test(NAME dsv41_decode_test_exl3 COMMAND ${DSV41_EXL3_ENV} $<TARGET_FILE:dsv41_decode_test>
          --fixture ${DSV41_FORWARD_FIXTURE}_exl3 WORKING_DIRECTORY ${DSV41_EXL3_WORKDIR})
 set_tests_properties(dsv41_decode_test_exl3 PROPERTIES DEPENDS dsv41_forward_fixture_exl3)
+add_test(NAME dsv41_decode_test_exl3_1214 COMMAND ${DSV41_EXL3_1214_ENV} $<TARGET_FILE:dsv41_decode_test>
+         --fixture ${DSV41_FORWARD_FIXTURE}_exl3_1214 WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
+set_tests_properties(dsv41_decode_test_exl3_1214 PROPERTIES DEPENDS dsv41_forward_fixture_exl3_1214)
 
 add_executable(dsv41_engram_test tests/cuda/dsv41_engram_test.cu)
 target_include_directories(dsv41_engram_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests/cuda)
@@ -2735,6 +2747,9 @@ target_include_directories(dsv41_loader_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(dsv41_loader_test PRIVATE dgpp_models_dsv41_loader CUDA::cudart Threads::Threads)
 dgpp_set_common(dsv41_loader_test)
 add_test(NAME dsv41_loader_test COMMAND dsv41_loader_test)
+add_test(NAME dsv41_loader_test_exl3_1214 COMMAND ${CMAKE_COMMAND} -E env
+         DGPP_DSV41_FIXTURE=exl3_1214 DGPP_TEST_FILTER=exl3_1214 $<TARGET_FILE:dsv41_loader_test>
+         WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
 
 add_executable(dsv41_load_check apps/dsv41_load_check.cpp)
 target_link_libraries(dsv41_load_check PRIVATE dgpp_models_dsv41_loader dgpp_loaders CUDA::cudart Threads::Threads)
@@ -2752,6 +2767,8 @@ dgpp_set_common(dsv41_tp_test)
 add_test(NAME dsv41_tp_test COMMAND dsv41_tp_test)
 add_test(NAME dsv41_tp_test_exl3 COMMAND ${DSV41_EXL3_ENV} $<TARGET_FILE:dsv41_tp_test> WORKING_DIRECTORY ${DSV41_EXL3_WORKDIR})
 set_tests_properties(dsv41_tp_test_exl3 PROPERTIES RUN_SERIAL TRUE)  # the same loopback ports as dsv41_tp_test
+add_test(NAME dsv41_tp_test_exl3_1214 COMMAND ${DSV41_EXL3_1214_ENV} $<TARGET_FILE:dsv41_tp_test> WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
+set_tests_properties(dsv41_tp_test_exl3_1214 PROPERTIES RUN_SERIAL TRUE)  # the same loopback ports as dsv41_tp_test
 
 # The DeepSeek-V4.1 decode engines: the graph engine's scalar and row-batched
 # replays (the Engram host node inside the walk) against the eager engine
@@ -2763,6 +2780,8 @@ dgpp_set_common(dsv41_engine_test)
 add_test(NAME dsv41_engine_test COMMAND dsv41_engine_test)
 add_test(NAME dsv41_engine_test_exl3 COMMAND ${DSV41_EXL3_ENV} $<TARGET_FILE:dsv41_engine_test> WORKING_DIRECTORY ${DSV41_EXL3_WORKDIR})
 set_tests_properties(dsv41_engine_test_exl3 PROPERTIES RUN_SERIAL TRUE)  # the same loopback ports as dsv41_engine_test
+add_test(NAME dsv41_engine_test_exl3_1214 COMMAND ${DSV41_EXL3_1214_ENV} $<TARGET_FILE:dsv41_engine_test> WORKING_DIRECTORY ${DSV41_EXL3_1214_WORKDIR})
+set_tests_properties(dsv41_engine_test_exl3_1214 PROPERTIES RUN_SERIAL TRUE)  # the same loopback ports as dsv41_engine_test
 add_test(NAME dsv41_engine_test_draft_screen
   COMMAND ${CMAKE_COMMAND} -E env DGPP_TEST_DRAFT_SCREEN=2 $<TARGET_FILE:dsv41_engine_test>)
 set_tests_properties(dsv41_engine_test_draft_screen PROPERTIES RUN_SERIAL TRUE LABELS "gpu" SKIP_RETURN_CODE 2)

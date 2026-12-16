@@ -8,6 +8,8 @@
 #include "common/cuda_check.hpp"
 #include "common/log.hpp"
 #include "kernels/act_quant.hpp"
+#include "kernels/bf16_gemv.hpp"
+#include "kernels/dense_mma_bf16w.hpp"
 #include "kernels/exl3_gemv.hpp"
 #include "kernels/scale_gemm.hpp"
 
@@ -336,14 +338,38 @@ void Dsv41EngramLayer::project(const Dsv41EngramLayerWeights& w, int rows, uint1
   const int K = width_local();
   const int N = (cfg_.hc_mult + 1) * cfg_.hidden_size;
   const bool exl3 = w.wkv_x.tiles != nullptr;
-  if (exl3 ? (w.wkv_x.rows != N || w.wkv_x.cols != K) : (w.wkv.payload == nullptr || w.wkv.rows != N || w.wkv.cols != K))
-    throw std::invalid_argument("Dsv41EngramLayer: wkv geometry disagrees with the rank's rows");
+  const bool native = w.wkv_bf16 != nullptr;
+  const bool fp8 = w.wkv.payload != nullptr;
+  if (int(exl3) + int(native) + int(fp8) != 1)
+    throw std::invalid_argument("Dsv41EngramLayer: exactly one wkv form (fp8, EXL3 or native F16) must be set");
+  if (exl3) {
+    if (w.wkv_x.rows != N || w.wkv_x.cols != K)
+      throw std::invalid_argument("Dsv41EngramLayer: wkv geometry disagrees with the rank's rows");
+  } else if (fp8) {
+    if (w.wkv.rows != N || w.wkv.cols != K)
+      throw std::invalid_argument("Dsv41EngramLayer: wkv geometry disagrees with the rank's rows");
+  }
   if (r0 < 0 || r0 + rows > max_tokens_) throw std::invalid_argument("Dsv41EngramLayer: projection rows out of range");
   uint16_t* dst = (kv_dst ? kv_dst : kv_) + static_cast<size_t>(r0) * N;
   if (exl3) {
     if (exl3_ws_ == nullptr) throw std::logic_error("Dsv41EngramLayer: an EXL3 wkv on a layer built without its workspace");
     launch_exl3_gemm_bf16(e_ + static_cast<size_t>(r0) * K, static_cast<size_t>(K), w.wkv_x, dst, rows, N, K, 0, stream,
                           exl3_ws_, exl3_ws_bytes_);
+    return;
+  }
+  if (native) {
+    if (prefill_tile)
+      launch_dense_mma_bf16w_bf16(e_ + static_cast<size_t>(r0) * K, static_cast<size_t>(K), w.wkv_bf16, dst, rows, N,
+                                  K, stream, static_cast<size_t>(N));
+    else {
+      Bf16GemvProblem p;
+      p.act = e_ + static_cast<size_t>(r0) * K;
+      p.act_row_stride = static_cast<size_t>(K);
+      p.weight = w.wkv_bf16;
+      p.out = dst;
+      p.n = N;
+      launch_bf16_gemv_multi_rows(&p, 1, false, rows, K, stream);
+    }
     return;
   }
   if (act_qdq)

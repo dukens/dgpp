@@ -34,6 +34,7 @@ namespace dgpp {
 struct Dsv41EngramLayerWeights {
   QuantMatrix wkv;                   // fp8 [(hc + 1) * hidden, rows_local * head_dim] (this rank's K columns)
   Exl3Matrix wkv_x;                     // the EXL3 pack's (the same K columns); set instead of wkv
+  const uint16_t* wkv_bf16 = nullptr;   // the native-F16 pack's (the same K columns, as bf16)
   const uint16_t* q_weight = nullptr;   // bf16 [hc, hidden]
   const uint16_t* k_weight = nullptr;   // bf16 [hc, hidden]
   int table_index = -1;                 // the layer's ordinal among the Engram layers

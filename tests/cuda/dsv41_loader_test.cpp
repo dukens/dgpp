@@ -12,6 +12,7 @@
 // and the image round trip; a geometry the world does not divide and a
 // checkpoint that does not bind are refused by name.
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -55,6 +56,11 @@ struct Fixture {
     for (const auto& e : table)
       if (e.name == name) return e;
     throw std::runtime_error("fixture: no expected tensor " + name);
+  }
+  bool has_expected(const std::string& name) const {
+    for (const auto& e : table)
+      if (e.name == name) return true;
+    return false;
   }
   std::vector<uint8_t> bytes(const std::string& name) const { return dsv41fx::fixture_bytes(expected(name)); }
 };
@@ -604,14 +610,34 @@ std::vector<uint8_t> f16_as_f32(const std::vector<uint8_t>& f16) {
   }
   return out;
 }
+// The packed column ranges of a row-major tensor, in range order (the
+// native-F16 Engram wkv's K slice).
+std::vector<uint8_t> host_col_ranges(const std::vector<uint8_t>& t, int64_t rows, int64_t full_cols,
+                                     size_t elem_bytes, const Ranges& ranges) {
+  std::vector<uint8_t> out;
+  out.reserve(static_cast<size_t>(rows) * static_cast<size_t>(full_cols) * elem_bytes);
+  for (int64_t r = 0; r < rows; ++r)
+    for (const auto& [start, count] : ranges) {
+      const size_t at = (static_cast<size_t>(r) * static_cast<size_t>(full_cols) + static_cast<size_t>(start)) * elem_bytes;
+      out.insert(out.end(), t.begin() + static_cast<std::ptrdiff_t>(at),
+                 t.begin() + static_cast<std::ptrdiff_t>(at + static_cast<size_t>(count) * elem_bytes));
+    }
+  return out;
+}
 
-Fixture write_exl3_fixture(const char* name = "dsv41_loader_exl3_fixture") {
+Fixture write_exl3_fixture_for(const Dsv41TextConfig& cfg, const char* name) {
   Fixture fx;
-  fx.cfg = dsv41fx::tiny_exl3_config();
+  fx.cfg = cfg;
   fx.dir = (fs::current_path() / name).string();
   dsv41fx::write_fixture(fx.cfg, fx.dir);
   fx.table = dgpp::dsv41_expected_text_tensors(fx.cfg);
   return fx;
+}
+Fixture write_exl3_fixture(const char* name = "dsv41_loader_exl3_fixture") {
+  return write_exl3_fixture_for(dsv41fx::tiny_exl3_config(), name);
+}
+Fixture write_exl3_1214_fixture(const char* name = "dsv41_loader_exl3_1214_fixture") {
+  return write_exl3_fixture_for(dsv41fx::tiny_exl3_1214_config(), name);
 }
 
 // An EXL3 matrix against the checkpoint: output rows [row0, +rows) and the
@@ -681,8 +707,20 @@ void check_layer_exl3(const Fixture& fx, const Dsv41LayerStream& s, const dgpp::
   }
   if (cfg.is_kv_source(r.layer)) {
     require(r.attn.kv_source(), tag + "kv source present");
-    check_exl3_full(fx, r.attn.idx_wk_x, ap + "indexer.wk", tag + "index keys wk");
-    require(r.attn.idx_wk_x.bits == cfg.exl3.indexer_wk, tag + "wk at the indexer width");
+    if (cfg.exl3_indexer_wk_native(r.layer)) {
+      require(r.attn.idx_wk != nullptr && r.attn.idx_wk_x.tiles == nullptr,
+              tag + "the native F16 indexer wk is the bound form");
+      const auto& ewk = fx.expected(ap + "indexer.wk.weight");
+      require(ewk.dtype == dgpp::DType::F16 && ewk.shape.size() == 2 &&
+                  ewk.shape[0] == cfg.index_head_dim && ewk.shape[1] == cfg.head_dim,
+              tag + "indexer wk fixture geometry");
+      expect_device_equals(r.attn.idx_wk, f16_as_bf16(fx.bytes(ap + "indexer.wk.weight")),
+                           tag + "index keys wk as bf16");
+    } else {
+      require(r.attn.idx_wk == nullptr, tag + "no native indexer wk");
+      check_exl3_full(fx, r.attn.idx_wk_x, ap + "indexer.wk", tag + "index keys wk");
+      require(r.attn.idx_wk_x.bits == cfg.exl3.indexer_wk, tag + "wk at the indexer width");
+    }
     expect_device_equals(r.attn.idx_k_norm, fx.bytes(ap + "indexer.k_norm.weight"), tag + "index keys norm");
     check_exl3_full(fx, r.attn.comp_wkv_x, ap + "compressor.wkv", tag + "compressor wkv");
     expect_device_equals(r.attn.comp_norm, fx.bytes(ap + "compressor.norm.weight"), tag + "compressor norm");
@@ -691,7 +729,8 @@ void check_layer_exl3(const Fixture& fx, const Dsv41LayerStream& s, const dgpp::
     else
       require(r.attn.comp_wgate_x.tiles == nullptr, tag + "no gate at ratio 1");
   } else {
-    require(!r.attn.kv_source() && r.attn.idx_wk_x.tiles == nullptr, tag + "no compressor");
+    require(!r.attn.kv_source() && r.attn.idx_wk_x.tiles == nullptr && r.attn.idx_wk == nullptr,
+            tag + "no compressor");
   }
   // MoE: the F16 router as bf16, the F16 bias as f32, the 128-block slices.
   const std::string mp = p + "ffn.";
@@ -710,7 +749,9 @@ void check_layer_exl3(const Fixture& fx, const Dsv41LayerStream& s, const dgpp::
   require(r.moe.local_inter == Imax && r.moe.local_shared_inter == Smax, tag + "moe inter");
   const int E = draft ? cfg.dspark_n_routed_experts : cfg.n_routed_experts;
   require(r.moe.n_experts == E && static_cast<int>(r.moe.experts_x.size()) == E * 3, tag + "expert count");
-  const int rb = cfg.exl3_bits_routed(r.layer), sb = cfg.exl3_bits_shared(r.layer);
+  const int rb = cfg.exl3_bits_routed(r.layer);
+  const int sb1 = cfg.exl3_bits_shared(r.layer, 0), sb2 = cfg.exl3_bits_shared(r.layer, 1),
+            sb3 = cfg.exl3_bits_shared(r.layer, 2);
   for (int e = 0; e < E; ++e) {
     const std::string ep = mp + "experts." + std::to_string(e) + ".";
     const dgpp::Exl3Matrix* t = r.moe.experts_x.data() + static_cast<size_t>(e) * 3;
@@ -727,8 +768,9 @@ void check_layer_exl3(const Fixture& fx, const Dsv41LayerStream& s, const dgpp::
   check_exl3(fx, r.moe.shared_x[0], sp + "w1", s0, sn, {}, tag + "shared gate");
   check_exl3(fx, r.moe.shared_x[1], sp + "w3", s0, sn, {}, tag + "shared up");
   check_exl3(fx, r.moe.shared_x[2], sp + "w2", 0, cfg.hidden_size, {{s0, sn}}, tag + "shared down");
-  require(r.moe.shared_x[0].bits == sb, tag + "shared width");
-  // Engram: the wkv's K ranges, the F32 q / k weights as bf16.
+  require(r.moe.shared_x[0].bits == sb1 && r.moe.shared_x[1].bits == sb3 && r.moe.shared_x[2].bits == sb2,
+          tag + "shared widths");
+  // Engram: the wkv's K ranges (EXL3 or the native F16 form), the q / k weights.
   if (cfg.has_engram(r.layer)) {
     require(r.engram.present, tag + "engram present");
     Ranges ranges;
@@ -736,12 +778,30 @@ void check_layer_exl3(const Fixture& fx, const Dsv41LayerStream& s, const dgpp::
     for (int n = 0; n < cfg.engram_max_ngram_size - 1; ++n)
       ranges.emplace_back((static_cast<int64_t>(n) * cfg.engram_n_heads + g.engram_head_begin) * ehd,
                           static_cast<int64_t>(g.engram_heads_local) * ehd);
-    check_exl3(fx, r.engram.wkv_x, p + "engram.wkv", 0, static_cast<int64_t>(cfg.hidden_size) * (cfg.hc_mult + 1), ranges,
-               tag + "engram wkv");
-    expect_device_equals(r.engram.q_weight, f32_as_bf16(fx.bytes(p + "engram.q_weight")), tag + "engram q as bf16");
-    expect_device_equals(r.engram.k_weight, f32_as_bf16(fx.bytes(p + "engram.k_weight")), tag + "engram k as bf16");
+    const int64_t engram_rows = static_cast<int64_t>(cfg.hidden_size) * (cfg.hc_mult + 1);
+    if (cfg.exl3_engram_native(r.layer)) {
+      require(r.engram.wkv_bf16 != nullptr && r.engram.wkv_x.tiles == nullptr,
+              tag + "the native F16 Engram wkv is the bound form");
+      const auto& ewkv = fx.expected(p + "engram.wkv.weight");
+      require(ewkv.dtype == dgpp::DType::F16 && ewkv.shape.size() == 2 && ewkv.shape[0] == engram_rows &&
+                  ewkv.shape[1] == cfg.engram_width(),
+              tag + "Engram wkv fixture geometry");
+      const std::vector<uint8_t> raw = host_col_ranges(fx.bytes(p + "engram.wkv.weight"), engram_rows,
+                                                       cfg.engram_width(), 2, ranges);
+      expect_device_equals(r.engram.wkv_bf16, f16_as_bf16(raw), tag + "engram wkv as bf16");
+    } else {
+      require(r.engram.wkv_bf16 == nullptr, tag + "no native Engram wkv");
+      check_exl3(fx, r.engram.wkv_x, p + "engram.wkv", 0, engram_rows, ranges, tag + "engram wkv");
+    }
+    if (cfg.exl3.engram_qk_bf16) {
+      expect_device_equals(r.engram.q_weight, fx.bytes(p + "engram.q_weight"), tag + "engram q (BF16)");
+      expect_device_equals(r.engram.k_weight, fx.bytes(p + "engram.k_weight"), tag + "engram k (BF16)");
+    } else {
+      expect_device_equals(r.engram.q_weight, f32_as_bf16(fx.bytes(p + "engram.q_weight")), tag + "engram q as bf16");
+      expect_device_equals(r.engram.k_weight, f32_as_bf16(fx.bytes(p + "engram.k_weight")), tag + "engram k as bf16");
+    }
   } else {
-    require(!r.engram.present && r.engram.wkv_x.tiles == nullptr, tag + "no engram");
+    require(!r.engram.present && r.engram.wkv_x.tiles == nullptr && r.engram.wkv_bf16 == nullptr, tag + "no engram");
   }
   // Draft: main_proj EXL3 at the mtp width, the F16 Markov head and confidence.
   if (draft) {
@@ -928,4 +988,265 @@ DGPP_TEST(dsv41_loader_exl3_refuses_inexact_natives_and_a_pack_without_its_k_map
               std::string(e.what()).find("bf16-exact") != std::string::npos;
   }
   require(refused, "exl3: an f16 native that is not bf16-exact is refused naming the tensor");
+}
+
+// ---- the 1214 pack's schema v2 fixture (docs/deepseek_v41_flash_1214_exl3_plan.md) ----
+// The same slicing checks on the 1214 layout: native F16 indexer wk and Engram
+// wkv, BF16 Engram q/k, mixed shared-expert widths, attention 5 with layer 0
+// wq_a/wkv 6, routed 2 on layers 4-5, head 6 and mtp 4.
+DGPP_TEST(dsv41_loader_exl3_1214_slices_every_class_byte_exact_at_worlds_1_2_4) {
+  const Fixture fx = write_exl3_1214_fixture();
+  require(fx.cfg.weights_exl3 && fx.cfg.exl3.engram_qk_bf16, "the fixture is the 1214 EXL3 pack");
+  const int layers = fx.cfg.max_layer();
+  for (const int world : {1, 2, 4}) {
+    for (int rank = 0; rank < world; ++rank) {
+      const auto head = world > 1 ? dgpp::Dsv41HeadSharding::VocabSharded : dgpp::Dsv41HeadSharding::Full;
+      Dsv41LayerStream s(fx.cfg, fx.dir, rank, world, dgpp::Dsv41Residency::Streaming, head, /*resident_mtp=*/true);
+      for (int l = 0; l < layers; ++l) {
+        const uint64_t before = s.source_bytes_read();
+        const auto& r = s.load_layer(l);
+        check_layer_exl3(fx, s, r);
+        require(s.source_bytes_read() - before == Dsv41LayerStream::planned_layer_source_bytes(fx.cfg, l, rank, world),
+                "exl3_1214: the source-byte plan equals the bytes read");
+        s.release_layer();
+      }
+    }
+  }
+}
+
+DGPP_TEST(dsv41_loader_exl3_1214_globals_head_rows_on_blocks) {
+  const Fixture fx = write_exl3_1214_fixture();
+  for (const int world : {1, 2, 4}) {
+    for (int rank = 0; rank < world; ++rank) {
+      const auto head = world > 1 ? dgpp::Dsv41HeadSharding::VocabSharded : dgpp::Dsv41HeadSharding::Full;
+      Dsv41LayerStream s(fx.cfg, fx.dir, rank, world, dgpp::Dsv41Residency::Streaming, head);
+      const auto& g = s.load_globals();
+      expect_device_equals(g.embed, fx.bytes("embed.weight"), "exl3_1214 embed");
+      expect_device_equals(g.final_norm, fx.bytes("norm.weight"), "exl3_1214 final norm");
+      require(g.lm_head == nullptr && g.lm_head_x.tiles != nullptr, "exl3_1214: the head is the EXL3 view");
+      int64_t b = 0, n = 0;
+      if (world > 1) dgpp::exl3_block_split(fx.cfg.vocab_size, world, rank, b, n);
+      else n = fx.cfg.vocab_size;
+      require(g.lm_vocab_begin == b && g.lm_vocab_count == n, "exl3_1214 head rows on 128-blocks");
+      check_exl3(fx, g.lm_head_x, "head", b, n, {}, "exl3_1214 head slice");
+      require(g.bytes == Dsv41LayerStream::globals_bytes(fx.cfg, rank, world, head), "exl3_1214 globals formula");
+    }
+  }
+}
+
+DGPP_TEST(dsv41_loader_exl3_1214_resident_image_round_trip) {
+  const Fixture fx = write_exl3_1214_fixture();
+  const fs::path cache = fs::current_path() / "dsv41_loader_exl3_1214_image_cache";
+  fs::remove_all(cache);
+  const std::string saved = Dsv41LayerStream::resident_image_dir();
+  Dsv41LayerStream::set_resident_image_dir(cache.string());
+  const int layers = fx.cfg.max_layer();
+  std::vector<std::vector<uint8_t>> built(static_cast<size_t>(layers));
+  {
+    Dsv41LayerStream s(fx.cfg, fx.dir, 3, 4, dgpp::Dsv41Residency::Resident, dgpp::Dsv41HeadSharding::VocabSharded,
+                       /*resident_mtp=*/true);
+    for (int l = 0; l < layers; ++l) {
+      const auto& r = s.load_layer(l);
+      check_layer_exl3(fx, s, r);
+      const auto span = s.resident_layer_span(l);
+      built[static_cast<size_t>(l)] = device_bytes(span.first, span.second);
+    }
+    (void)s.load_globals();
+    require(s.image_layers_captured() == layers, "exl3_1214: every layer captured");
+  }
+  {
+    Dsv41LayerStream s(fx.cfg, fx.dir, 3, 4, dgpp::Dsv41Residency::Resident, dgpp::Dsv41HeadSharding::VocabSharded,
+                       /*resident_mtp=*/true);
+    for (int l = 0; l < layers; ++l) {
+      const auto& r = s.load_layer(l);
+      const auto span = s.resident_layer_span(l);
+      require(device_bytes(span.first, span.second) == built[static_cast<size_t>(l)],
+              "exl3_1214: the image restores the bytes");
+      check_layer_exl3(fx, s, r);
+    }
+    require(s.image_layers_restored() == layers, "exl3_1214: every layer restored");
+  }
+  Dsv41LayerStream::set_resident_image_dir(saved);
+  fs::remove_all(cache);
+}
+
+DGPP_TEST(dsv41_loader_exl3_1214_engram_tables_from_the_source_directory) {
+  Fixture fx;
+  fx.cfg = dsv41fx::tiny_exl3_1214_config();
+  fx.dir = (fs::current_path() / "dsv41_loader_exl3_1214_split_fixture").string();
+  const std::string tables = (fs::current_path() / "dsv41_loader_exl3_1214_split_tables").string();
+  dsv41fx::write_fixture_split(fx.cfg, fx.dir, tables);
+  fx.table = dgpp::dsv41_expected_text_tensors(fx.cfg);
+  bool refused = false;
+  try {
+    Dsv41LayerStream s(fx.cfg, fx.dir, 0, 1, dgpp::Dsv41Residency::Streaming, dgpp::Dsv41HeadSharding::Full);
+  } catch (const std::exception& e) {
+    refused = std::string(e.what()).find("engram.embed") != std::string::npos;
+  }
+  require(refused, "exl3_1214: a pack without the tables and no Engram source is refused naming them");
+  Dsv41LayerStream::set_engram_source_dir(tables);
+  for (const int world : {1, 4}) {
+    for (int rank = 0; rank < world; ++rank) {
+      Dsv41LayerStream s(fx.cfg, fx.dir, rank, world, dgpp::Dsv41Residency::Resident,
+                         world > 1 ? dgpp::Dsv41HeadSharding::VocabSharded : dgpp::Dsv41HeadSharding::Full);
+      const dgpp::Dsv41EngramTables& t = s.load_engram_tables();
+      require(t.tables.size() == fx.cfg.engram_layer_ids.size(), "exl3_1214: the tables mapped from the source");
+      const std::string p1 = dgpp::dsv41_layer_prefix(fx.cfg, fx.cfg.engram_layer_ids[0]) + "engram.embed.";
+      const std::vector<uint8_t> payload = fx.bytes(p1 + "weight");
+      require(std::memcmp(t.tables[0]->payload_row(7), payload.data() + 7 * fx.cfg.engram_head_dim,
+                          fx.cfg.engram_head_dim) == 0,
+              "exl3_1214: a table row read from the source directory");
+      for (int l = 0; l < fx.cfg.max_layer(); ++l) check_layer_exl3(fx, s, s.load_layer(l));
+    }
+  }
+  {
+    dgpp::test::NgramCacheFixture cache;
+    const auto sc = dsv41fx::fixture_sidecar(fx.cfg, tables);
+    Dsv41LayerStream s(fx.cfg, fx.dir, 3, 4, dgpp::Dsv41Residency::Streaming,
+                       dgpp::Dsv41HeadSharding::VocabSharded);
+    const auto& t = s.load_engram_tables();
+    const auto row = sc.offset(0, 0, t.head_begin);
+    const auto codes = fx.bytes(dgpp::dsv41_layer_prefix(fx.cfg, sc.layer_ids[0]) + "engram.embed.weight");
+    require(!fs::is_empty(cache.dir.path()) && t.tables[0]->mapped_bytes() < codes.size() &&
+                !std::memcmp(t.tables[0]->payload_row(row), codes.data() + row * fx.cfg.engram_head_dim,
+                             fx.cfg.engram_head_dim),
+            "EXL3 1214 cache reads the selected Engram source");
+  }
+  Dsv41LayerStream::set_engram_source_dir("");
+}
+
+DGPP_TEST(dsv41_loader_exl3_1214_native_forms_and_mixed_widths) {
+  const Fixture fx = write_exl3_1214_fixture("dsv41_loader_exl3_1214_forms_fixture");
+  const Dsv41TextConfig& cfg = fx.cfg;
+  require(cfg.weights_exl3 && cfg.exl3.engram_qk_bf16 && cfg.exl3.mtp == 4 && cfg.exl3.head == 6,
+          "1214: the schema v2 pack (BF16 q/k, mtp 4, head 6)");
+  // Fixture dispatch: the native sites are single F16 .weight tensors (no
+  // EXL3 quadruple), Engram q/k are BF16, and the mixed shared layer has its
+  // per-projection trellis widths.
+  for (const int l : cfg.kv_source_layer_ids) {
+    const std::string ap = dgpp::dsv41_layer_prefix(cfg, l) + "attn.";
+    const auto& e = fx.expected(ap + "indexer.wk.weight");
+    require(e.dtype == dgpp::DType::F16 && e.shape.size() == 2 && e.shape[0] == cfg.index_head_dim &&
+                e.shape[1] == cfg.head_dim,
+            "1214: the native indexer wk is an F16 weight of [index_head_dim, head_dim]");
+    require(!fx.has_expected(ap + "indexer.wk.trellis") && !fx.has_expected(ap + "indexer.wk.suh") &&
+                !fx.has_expected(ap + "indexer.wk.svh") && !fx.has_expected(ap + "indexer.wk.mul1"),
+            "1214: the native indexer wk is not an EXL3 quadruple");
+  }
+  for (const int l : cfg.engram_layer_ids) {
+    const std::string ep = dgpp::dsv41_layer_prefix(cfg, l) + "engram.";
+    const auto& e = fx.expected(ep + "wkv.weight");
+    require(e.dtype == dgpp::DType::F16 && e.shape.size() == 2 &&
+                e.shape[0] == static_cast<int64_t>(cfg.hidden_size) * (cfg.hc_mult + 1) &&
+                e.shape[1] == cfg.engram_width(),
+            "1214: the native Engram wkv is an F16 weight of the full K");
+    require(!fx.has_expected(ep + "wkv.trellis") && !fx.has_expected(ep + "wkv.suh") &&
+                !fx.has_expected(ep + "wkv.svh") && !fx.has_expected(ep + "wkv.mul1"),
+            "1214: the native Engram wkv is not an EXL3 quadruple");
+    for (const char* qk : {"q_weight", "k_weight"}) {
+      const auto& w = fx.expected(ep + qk);
+      require(w.dtype == dgpp::DType::BF16 && w.shape.size() == 2 && w.shape[0] == cfg.hc_mult &&
+                  w.shape[1] == cfg.hidden_size,
+              std::string("1214: Engram ") + qk + " is BF16");
+    }
+  }
+  auto trellis_bits = [&](const std::string& name) {
+    const auto& e = fx.expected(name);
+    require(e.dtype == dgpp::DType::I16 && e.role == dgpp::Dsv41TensorRole::Exl3Trellis && e.shape.size() == 3,
+            name + ": the EXL3 trellis");
+    return static_cast<int>(e.shape[2] / 16);
+  };
+  {
+    const std::string ap = dgpp::dsv41_layer_prefix(cfg, 0) + "attn.";
+    require(trellis_bits(ap + "wq_a.trellis") == 6 && trellis_bits(ap + "wkv.trellis") == 6,
+            "1214: layer 0 wq_a / wkv are 6-bit");
+    require(trellis_bits(ap + "wq_b.trellis") == 5 && trellis_bits(ap + "wo_a.slice.0.trellis") == 5 &&
+                trellis_bits(ap + "wo_b.trellis") == 5,
+            "1214: the other layer 0 attention sites are 5-bit");
+  }
+  {
+    const std::string mp = dgpp::dsv41_layer_prefix(cfg, 3) + "ffn.";
+    require(trellis_bits(mp + "shared_experts.w1.trellis") == 4 &&
+                trellis_bits(mp + "shared_experts.w2.trellis") == 5 &&
+                trellis_bits(mp + "shared_experts.w3.trellis") == 4,
+            "1214: layer 3 shared w1/w3 4-bit, w2 5-bit");
+    require(trellis_bits(mp + "experts.0.w1.trellis") == 3, "1214: layer 3 routed experts 3-bit");
+  }
+  require(trellis_bits(dgpp::dsv41_layer_prefix(cfg, 4) + "ffn.experts.0.w1.trellis") == 2,
+          "1214: layer 4 routed experts 2-bit");
+  require(trellis_bits(dgpp::dsv41_layer_prefix(cfg, 8) + "attn.wq_a.trellis") == 4,
+          "1214: the draft attention is 4-bit");
+  // The loaded views at worlds 1/2/4: the native F16 forms as bf16 (sliced for
+  // the Engram wkv), the mixed shared widths and the pair-bearing MoE layers.
+  for (const int world : {1, 2, 4}) {
+    for (int rank = 0; rank < world; ++rank) {
+      const auto head = world > 1 ? dgpp::Dsv41HeadSharding::VocabSharded : dgpp::Dsv41HeadSharding::Full;
+      Dsv41LayerStream s(cfg, fx.dir, rank, world, dgpp::Dsv41Residency::Streaming, head, /*resident_mtp=*/true);
+      for (const int l : {0, 1, 2, 3, 4, 5, 8}) {
+        const auto& r = s.load_layer(l);
+        check_layer_exl3(fx, s, r);
+        if (l == 0) {
+          require(r.attn.wq_a_x.bits == 6 && r.attn.wkv_x.bits == 6, "1214 world " + std::to_string(world) +
+                  " layer 0: wq_a / wkv loaded at 6 bits");
+          require(r.attn.wq_b_x.bits == 5 && r.attn.wo_b_x.bits == 5, "1214 layer 0: the other attention sites are 5 bits");
+          for (const auto& g : r.attn.wo_a_x) require(g.bits == 5, "1214 layer 0: wo_a slices are 5 bits");
+        }
+        if (l == 1) {
+          require(r.engram.wkv_bf16 != nullptr && r.engram.wkv_x.tiles == nullptr,
+                  "1214 layer 1: the Engram wkv is the native bf16 view");
+        }
+        if (l == 2) {
+          require(r.attn.idx_wk != nullptr && r.attn.idx_wk_x.tiles == nullptr,
+                  "1214 layer 2: the indexer wk is the native bf16 view");
+          require(r.attn.idx_wq_b_x.bits == 5 && r.attn.comp_wkv_x.bits == 5,
+                  "1214 layer 2: indexer wq_b / compressor wkv are 5 bits");
+        }
+        if (l == 3) {
+          require(r.moe.shared_x[0].bits == 4 && r.moe.shared_x[1].bits == 4 && r.moe.shared_x[2].bits == 5,
+                  "1214 layer 3: shared w1/w3 4-bit, w2 5-bit");
+        }
+        if (l == 4) {
+          require(r.moe.experts_x[0].bits == 2 && r.moe.shared_x[0].bits == 4,
+                  "1214 layer 4: the (2,4) routed/shared pair");
+        }
+        if (l == 5) {
+          require(r.moe.experts_x[0].bits == 2 && r.moe.shared_x[0].bits == 5,
+                  "1214 layer 5: the (2,5) routed/shared pair");
+        }
+        if (l == 8) {
+          require(r.attn.wq_a_x.bits == 4 && r.moe.experts_x[0].bits == 4 && r.draft.main_proj_x.bits == 4,
+                  "1214 draft: attention, experts and main_proj at mtp 4");
+        }
+        s.release_layer();
+      }
+    }
+  }
+}
+
+DGPP_TEST(dsv41_loader_exl3_1214_refuses_inexact_natives_and_a_pack_without_its_k_map) {
+  Fixture fx = write_exl3_1214_fixture("dsv41_loader_exl3_1214_refusal_fixture");
+  const Dsv41TextConfig from_file = Dsv41TextConfig::from_json_file((fs::path(fx.dir) / "config.json").string());
+  require(from_file.weights_exl3 && from_file.exl3.head == 6 && from_file.exl3.mtp == 4 &&
+              from_file.exl3.indexer_wk == 16 && from_file.exl3.engram_qk_bf16 &&
+              from_file.exl3.shared_experts[3][1] == 5 && from_file.exl3.attn_sites[0].at("wq_a") == 6,
+          "exl3_1214: from_json_file reads the schema v2 k-map");
+  fs::remove(fs::path(fx.dir) / "exl3_k_map.json");
+  bool refused = false;
+  try {
+    (void)Dsv41TextConfig::from_json_file((fs::path(fx.dir) / "config.json").string());
+  } catch (const std::exception& e) {
+    refused = std::string(e.what()).find("exl3_k_map") != std::string::npos;
+  }
+  require(refused, "exl3_1214: a pack without its k-map is refused naming it");
+  // An f16 native indexer wk value that is not bf16-exact: the checked load refuses it by name.
+  patch_f16(fx.dir, "layers.2.attn.indexer.wk.weight", 5, 0x3C01);
+  refused = false;
+  try {
+    Dsv41LayerStream s(fx.cfg, fx.dir, 0, 1, dgpp::Dsv41Residency::Streaming, dgpp::Dsv41HeadSharding::Full);
+    (void)s.load_layer(2);
+  } catch (const std::exception& e) {
+    refused = std::string(e.what()).find("layers.2.attn.indexer.wk.weight") != std::string::npos &&
+              std::string(e.what()).find("bf16-exact") != std::string::npos;
+  }
+  require(refused, "exl3_1214: an f16 native that is not bf16-exact is refused naming the tensor");
 }

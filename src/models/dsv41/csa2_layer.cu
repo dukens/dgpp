@@ -276,8 +276,10 @@ void Csa2Layer::rebind(const Csa2LayerWeights& w, int layer) {
         w.wo_b_x.cols != int64_t(cfg_.local_groups()) * cfg_.o_lora)
       throw std::invalid_argument("csa2 layer: EXL3 projection geometry disagrees with the config");
     if (w.kv_source && (w.comp_wkv_x.tiles == nullptr || w.comp_wkv_x.rows != kCsa2Latent ||
-                        w.comp_wkv_x.cols != cfg_.hidden || w.idx_wk_x.tiles == nullptr ||
-                        w.idx_wk_x.rows != kCsa2IndexDim || w.idx_wk_x.cols != kCsa2Latent ||
+                        w.comp_wkv_x.cols != cfg_.hidden ||
+                        ((w.idx_wk_x.tiles == nullptr) && w.idx_wk == nullptr) ||
+                        (w.idx_wk_x.tiles != nullptr &&
+                         (w.idx_wk_x.rows != kCsa2IndexDim || w.idx_wk_x.cols != kCsa2Latent)) ||
                         (w.ratio == 2 && (w.comp_wgate_x.tiles == nullptr || w.comp_wgate_x.rows != kCsa2Latent ||
                                           w.comp_wgate_x.cols != cfg_.hidden))))
       throw std::invalid_argument("csa2 layer: a kv source needs its EXL3 compressor and index-key matrices");
@@ -552,7 +554,7 @@ void Csa2Layer::publish_entries(Csa2StatePool& pool, const int32_t* req_ids, int
   const int epb = pool.entries_per_block(ord);
   // The index keys from the unrotated latents: wk -> RMSNorm -> the tail
   // rotated at the entry's position -> the planar form.
-  if (w_.exl3())
+  if (w_.idx_wk_x.tiles != nullptr)
     launch_exl3_gemm_bf16(latent_, size_t(kCsa2Latent), w_.idx_wk_x, ik_, n, kCsa2IndexDim, kCsa2Latent, 0, stream,
                           exl3_ws_, exl3_ws_bytes_);
   else

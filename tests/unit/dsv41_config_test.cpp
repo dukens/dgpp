@@ -39,6 +39,28 @@ std::string refusal(const std::string& text) {
   return "";
 }
 
+dgpp::Dsv41TextConfig parse_exl3(const std::string& config_text, const std::string& kmap_text) {
+  const auto cfg = dgpp::minijson::parse(config_text);
+  const auto kmap = dgpp::minijson::parse(kmap_text);
+  return dgpp::Dsv41TextConfig::parse(cfg.root, &kmap.root);
+}
+
+std::string refusal_exl3(const std::string& config_text, const std::string& kmap_text) {
+  try {
+    (void)parse_exl3(config_text, kmap_text);
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  return "";
+}
+
+std::string replace_once(std::string s, const std::string& from, const std::string& to) {
+  const size_t at = s.find(from);
+  if (at == std::string::npos) throw std::runtime_error("patch anchor missing: " + from);
+  s.replace(at, from.size(), to);
+  return s;
+}
+
 bool has(const std::string& msg, const char* needle) { return msg.find(needle) != std::string::npos; }
 
 }  // namespace
@@ -170,6 +192,90 @@ DGPP_TEST(dsv41_config_refuses_unsupported_shapes) {
               "moe_quant_algo"), "modelopt cast");
   require(has(refusal(config_json("\"quantization_config\": {", "\"quantization_config\": null, \"x\": {")),
               "quantization_config"), "missing quantization");
+}
+
+DGPP_TEST(dsv41_config_parses_the_v1_exl3_k_map) {
+  const dgpp::Dsv41TextConfig c =
+      parse_exl3(dsv41_test::exl3_config_json(), dsv41_test::exl3_kmap_v1());
+  require(c.weights_exl3, "exl3 quantization");
+  require(c.exl3.routed.size() == 40 && c.exl3.shared.size() == 40, "per-layer widths");
+  require(c.exl3_bits_routed(0) == 4 && c.exl3_bits_routed(9) == 4 && c.exl3_bits_routed(10) == 3 &&
+              c.exl3_bits_routed(29) == 3 && c.exl3_bits_routed(30) == 4 && c.exl3_bits_routed(39) == 4,
+          "routed widths");
+  require(c.exl3_bits_shared(0) == 6 && c.exl3_bits_shared(29) == 6 && c.exl3_bits_shared(39) == 6, "shared widths");
+  require(c.exl3_bits_shared(0, 0) == 6 && c.exl3_bits_shared(29, 1) == 6, "shared scalar fallback");
+  require(c.exl3_bits_attention(0) == 6 && c.exl3_bits_attention(0, "wq_a") == 6 && c.exl3_bits_attention(39) == 6,
+          "attention widths");
+  require(c.exl3_bits_engram(1) == 6 && c.exl3_bits_engram(14) == 6 && !c.exl3_engram_native(1),
+          "engram widths");
+  require(c.exl3_bits_indexer_wk(2) == 8 && c.exl3_bits_indexer_wk(20) == 8 && !c.exl3_indexer_wk_native(2),
+          "indexer wk width");
+  require(c.exl3.head == 6 && c.exl3.mtp == 6 && c.exl3_bits_attention(40) == 6, "head / mtp widths");
+  require(!c.exl3.engram_qk_bf16, "engram q/k default f32");
+}
+
+DGPP_TEST(dsv41_config_parses_the_v2_exl3_k_map) {
+  const dgpp::Dsv41TextConfig c =
+      parse_exl3(dsv41_test::exl3_config_json(), dsv41_test::exl3_kmap_v2());
+  require(c.weights_exl3, "exl3 quantization");
+  require(c.exl3_bits_attention(0, "wq_a") == 6 && c.exl3_bits_attention(0, "wkv") == 6 &&
+              c.exl3_bits_attention(0, "wq_b") == 5 && c.exl3_bits_attention(1, "wq_a") == 5,
+          "attention per-site overrides");
+  require(c.exl3_bits_shared(29, 0) == 4 && c.exl3_bits_shared(29, 1) == 5 && c.exl3_bits_shared(29, 2) == 4 &&
+              c.exl3_bits_shared(11, 0) == 4 && c.exl3_bits_shared(0, 0) == 5,
+          "shared expert widths");
+  require(c.exl3_bits_shared(29) == 4 && c.exl3_bits_shared(0) == 5, "shared scalar widths");
+  require(c.exl3_bits_routed(17) == 3 && c.exl3_bits_routed(18) == 2 && c.exl3_bits_routed(22) == 2 &&
+              c.exl3_bits_routed(23) == 3,
+          "routed widths");
+  require(c.exl3_engram_native(1) && c.exl3_engram_native(14) && c.exl3_bits_engram(1) == 16 &&
+              c.exl3_bits_engram(14) == 16,
+          "engram native F16");
+  require(c.exl3_indexer_wk_native(2) && c.exl3_bits_indexer_wk(2) == 16, "indexer wk native F16");
+  require(c.exl3.engram_qk_bf16, "engram q/k bf16");
+  require(c.exl3.mtp == 4 && c.exl3.head == 6, "head / mtp widths");
+  // Draft stages take mtp_bits everywhere, including the native-capable sites.
+  require(c.exl3_bits_attention(40, "wq_a") == 4 && c.exl3_bits_indexer_wk(40) == 4 &&
+              !c.exl3_indexer_wk_native(40) && c.exl3_bits_routed(40) == 4 && c.exl3_bits_shared(40, 0) == 4,
+          "draft mtp widths");
+}
+
+DGPP_TEST(dsv41_config_refuses_unsupported_exl3_k_map_fields) {
+  const std::string v2 = dsv41_test::exl3_kmap_v2();
+  const auto refused = [&](const std::string& kmap, const char* field) {
+    return has(refusal_exl3(dsv41_test::exl3_config_json(), kmap), field);
+  };
+  // Native F16 width 16 is allowed only for engram and indexer_wk_bits.
+  require(refused(replace_once(v2, "\"routed\": {\"0\": 3", "\"routed\": {\"0\": 16"), "exl3_k_map.routed"),
+          "routed width 16");
+  require(refused(replace_once(v2, "\"shared\": {\"0\": 5", "\"shared\": {\"0\": 16"), "exl3_k_map.shared"),
+          "shared width 16");
+  require(refused(replace_once(v2, "\"attn_default\": 5", "\"attn_default\": 16"), "exl3_k_map.attn_default"),
+          "attention default width 16");
+  require(refused(replace_once(v2, "\"head_bits\": 6", "\"head_bits\": 16"), "exl3_k_map.head_bits"),
+          "head width 16");
+  require(refused(replace_once(v2, "\"mtp_bits\": 4", "\"mtp_bits\": 16"), "exl3_k_map.mtp_bits"),
+          "mtp width 16");
+  require(refused(replace_once(v2, "{\"wq_a\": 6, \"wkv\": 6}", "{\"wq_a\": 16, \"wkv\": 6}"), "exl3_k_map.attn"),
+          "attention site width 16");
+  require(refused(replace_once(v2, "{\"w1\": 4, \"w2\": 5, \"w3\": 4}", "{\"w1\": 16, \"w2\": 5, \"w3\": 4}"),
+                  "exl3_k_map.shared_experts"),
+          "shared expert width 16");
+  require(refused(replace_once(v2, "\"schema_version\": 2", "\"schema_version\": 3"),
+                  "exl3_k_map.schema_version"),
+          "unknown schema version");
+  require(refused(replace_once(v2, "{\"wq_a\": 6, \"wkv\": 6}", "{\"wq_a\": 6, \"wkv\": 6, \"bogus\": 5}"),
+                  "exl3_k_map.attn"),
+          "unknown attention site");
+  require(refused(replace_once(v2, "{\"w1\": 4, \"w2\": 5, \"w3\": 4}", "{\"w1\": 4, \"w2\": 5, \"w3\": 4, \"w4\": 4}"),
+                  "exl3_k_map.shared_experts"),
+          "unknown shared projection");
+  require(refused(replace_once(v2, "{\"w1\": 4, \"w2\": 5, \"w3\": 4}", "{\"w1\": 9, \"w2\": 5, \"w3\": 4}"),
+                  "exl3_k_map.shared_experts"),
+          "shared expert width outside 1..8");
+  require(refused(replace_once(v2, "\"engram_qk_dtype\": \"BF16\"", "\"engram_qk_dtype\": \"FP32\""),
+                  "exl3_k_map.engram_qk_dtype"),
+          "unknown engram q/k dtype");
 }
 
 DGPP_TEST(dsv41_architecture_registry_dispatches) {

@@ -274,17 +274,26 @@ def load_exl3(entries, base):
     return Exl3Mat(exl3_inner(trellis), suh, svh)
 
 
+def load_native(entries, base):
+    """A native F16/BF16 `.weight` -> the bf16 values the engine holds, as dense [N, K] floats."""
+    name = base + ".weight"
+    dtype = entries[name][3]
+    if dtype not in ("F16", "BF16"):
+        raise ValueError("unsupported native dtype %s for %s" % (dtype, name))
+    return bf16(load_np(entries, name))
+
+
 def head_weight(entries):
-    """The lm head [V, H]: the EXL3 pack's matrix or the release's bf16 rows."""
-    if "head.trellis" in entries:
-        return load_exl3(entries, "head")
-    return load_np(entries, "head.weight")
+    """The lm head [V, H]: the EXL3 pack's matrix, a native weight, or the fp8 pair."""
+    return load_w(entries, "head")
 
 
 def load_w(entries, base):
-    """A projection in whichever format the checkpoint packs: EXL3, else the fp8 pair."""
+    """A projection in whichever format the checkpoint packs: EXL3, a native weight, else the fp8 pair."""
     if base + ".trellis" in entries:
         return load_exl3(entries, base)
+    if base + ".scale" not in entries:
+        return load_native(entries, base)
     return load_fp8(entries, base)
 
 
@@ -511,8 +520,8 @@ class Weights:
         # wo_a is block-diagonal over the output groups; the EXL3 pack ships
         # one matrix per group (wo_a.slice.g, [o_lora, hpg * 512]), stacked
         # here into the release's [o_groups * o_lora, hpg * 512] rows.
-        if a + "wo_a.slice.0.trellis" in entries:
-            self.wo_a = [load_exl3(entries, a + "wo_a.slice.%d" % g) for g in range(cfg["o_groups"])]
+        if a + "wo_a.slice.0.trellis" in entries or a + "wo_a.slice.0.weight" in entries:
+            self.wo_a = [load_w(entries, a + "wo_a.slice.%d" % g) for g in range(cfg["o_groups"])]
         else:
             self.wo_a = load_w(entries, a + "wo_a")
         self.wo_b = load_w(entries, a + "wo_b")
@@ -523,15 +532,12 @@ class Weights:
             self.idx_wq_b = load_w(entries, a + "indexer.wq_b")
             self.idx_wp = load_np(entries, a + "indexer.weights_proj.weight")
         if self.kv_source:
-            self.idx_wk = (load_exl3(entries, a + "indexer.wk") if a + "indexer.wk.trellis" in entries
-                           else load_np(entries, a + "indexer.wk.weight"))
+            self.idx_wk = load_w(entries, a + "indexer.wk")
             self.idx_k_norm = load_np(entries, a + "indexer.k_norm.weight")
-            self.comp_wkv = (load_exl3(entries, a + "compressor.wkv") if a + "compressor.wkv.trellis" in entries
-                             else load_np(entries, a + "compressor.wkv.weight"))
+            self.comp_wkv = load_w(entries, a + "compressor.wkv")
             self.comp_norm = load_np(entries, a + "compressor.norm.weight")
             if self.ratio == 2:
-                self.comp_wgate = (load_exl3(entries, a + "compressor.wgate") if a + "compressor.wgate.trellis" in entries
-                                   else load_np(entries, a + "compressor.wgate.weight"))
+                self.comp_wgate = load_w(entries, a + "compressor.wgate")
         m = p + "ffn."
         self.router = load_np(entries, m + "gate.weight")
         self.router_bias = load_np(entries, m + "gate.bias")
@@ -545,8 +551,9 @@ class Weights:
         if self.engram:
             g = p + "engram."
             self.eng_wkv = load_w(entries, g + "wkv")
-            self.eng_q = load_np(entries, g + "q_weight")
-            self.eng_k = load_np(entries, g + "k_weight")
+            # The engine stores q/k as bf16 in both packs (F32 checked-converted or BF16 direct).
+            self.eng_q = bf16(load_np(entries, g + "q_weight"))
+            self.eng_k = bf16(load_np(entries, g + "k_weight"))
             self.eng_table = g + "embed"
         if self.draft:
             stage = layer - L

@@ -115,4 +115,66 @@ inline std::string config_json(const std::string& patch_from = "", const std::st
   return s;
 }
 
+// The EXL3 trellis pack's config.json: the release's shape with the
+// quantization contract replaced by quant_method exl3 / codebook mul1.
+inline std::string exl3_config_json() {
+  return config_json(
+      "\"quantization_config\": {\n"
+      "  \"quant_method\": \"fp8\",\n"
+      "  \"activation_scheme\": \"dynamic\",\n"
+      "  \"weight_block_size\": [32, 32],\n"
+      "  \"scale_fmt\": \"ue8m0\",\n"
+      "  \"expert_dtype\": \"fp4\"\n"
+      " }",
+      "\"quantization_config\": {\n"
+      "  \"quant_method\": \"exl3\",\n"
+      "  \"codebook\": \"mul1\"\n"
+      " }");
+}
+
+// The 1017 EXL3 pack's v1 k-map (schema_version absent): routed 4 bits on
+// layers 0-9 and 30-39, 3 bits on 10-29; every shared width 6; Engram at 6,
+// attention 6, indexer wk 8, head 6 and mtp 6.
+inline std::string exl3_kmap_v1() {
+  std::string s =
+      R"({"codebook": "mul1", "num_hidden_layers": 40, "routed": {)";
+  for (int l = 0; l < 40; ++l) {
+    if (l) s += ", ";
+    const int bits = (l <= 9 || l >= 30) ? 4 : 3;
+    s += "\"" + std::to_string(l) + "\": " + std::to_string(bits);
+  }
+  s += R"(}, "shared": {)";
+  for (int l = 0; l < 40; ++l) {
+    if (l) s += ", ";
+    s += "\"" + std::to_string(l) + "\": 6";
+  }
+  s +=
+      R"(}, "engram": {"1": 6, "14": 6}, "attn_default": 6, "indexer_wk_bits": 8, "head_bits": 6, "mtp_bits": 6})";
+  return s;
+}
+
+// The 1214 pack's schema v2 k-map: routed 3 (layers 18-22: 2), shared 5 on
+// 0-10/30-39 and 4 on 11-29, layer 29's shared_experts w1/w3 4-bit and w2
+// 5-bit, attention 5 with layer 0 wq_a/wkv 6, Engram native F16, BF16 Engram
+// q/k, native F16 indexer wk, head 6 and mtp 4. shared_overrides carries the
+// pack's informational note.
+inline std::string exl3_kmap_v2() {
+  std::string s =
+      R"({"schema_version": 2, "codebook": "mul1", "num_hidden_layers": 40, "routed": {)";
+  for (int l = 0; l < 40; ++l) {
+    if (l) s += ", ";
+    const int bits = (l >= 18 && l <= 22) ? 2 : 3;
+    s += "\"" + std::to_string(l) + "\": " + std::to_string(bits);
+  }
+  s += R"(}, "shared": {)";
+  for (int l = 0; l < 40; ++l) {
+    if (l) s += ", ";
+    const int bits = (l >= 11 && l <= 29) ? 4 : 5;
+    s += "\"" + std::to_string(l) + "\": " + std::to_string(bits);
+  }
+  s +=
+      R"(}, "shared_experts": {"29": {"w1": 4, "w2": 5, "w3": 4}}, "shared_overrides": {"29": {"note": "w1/w3 4-bit, w2 5-bit"}}, "attn_default": 5, "attn": {"0": {"wq_a": 6, "wkv": 6}}, "engram": {"1": 16, "14": 16}, "engram_qk_dtype": "BF16", "engram_wkv_native": "f16", "indexer_wk_bits": 16, "indexer_wk_native": "f16", "head_bits": 6, "mtp_bits": 4})";
+  return s;
+}
+
 }  // namespace dsv41_test

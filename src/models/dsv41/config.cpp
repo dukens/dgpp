@@ -1,6 +1,7 @@
 #include "models/dsv41/config.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -178,6 +179,7 @@ void parse_exl3_k_map(const minijson::Value* km, Dsv41TextConfig& c) {
            "an EXL3 pack needs its exl3_k_map.json beside config.json (the per-layer widths the binding "
            "table states; the serving kit's schema)");
   auto bits_ok = [](int b) { return b >= 1 && b <= 8; };
+  auto native_ok = [](int b) { return b == 16; };
   auto per_layer = [&](const char* key, std::vector<int>& out) {
     const minijson::Value& v = require(*km, key);
     if (!v.is_object()) reject(std::string("exl3_k_map.") + key, "not an object of layer -> bits");
@@ -202,15 +204,55 @@ void parse_exl3_k_map(const minijson::Value* km, Dsv41TextConfig& c) {
     reject("exl3_k_map.codebook", "the EXL3 kernels decode the mul1 codebook, got '" + cb + "'");
   if (const int nl = optional_int(*km, "num_hidden_layers", c.num_hidden_layers); nl != c.num_hidden_layers)
     reject("exl3_k_map.num_hidden_layers", std::format("{} != config's {}", nl, c.num_hidden_layers));
+  const int schema_version = optional_int(*km, "schema_version", 1);
+  if (schema_version != 1 && schema_version != 2)
+    reject("exl3_k_map.schema_version", std::format("unknown schema version {}", schema_version));
   per_layer("routed", c.exl3.routed);
   per_layer("shared", c.exl3.shared);
+  c.exl3.shared_experts.assign(static_cast<size_t>(c.num_hidden_layers), std::array<int, 3>{0, 0, 0});
+  c.exl3.attn_sites.clear();
+  c.exl3.attn_sites.resize(static_cast<size_t>(c.num_hidden_layers));
   if (const minijson::Value* ov = km->find("shared_overrides"); ov && ov->is_object()) {
     for (const auto& m : ov->members()) {
       const int layer = std::stoi(std::string(m.key));
-      if (layer < 0 || layer >= c.num_hidden_layers || !m.value.is_number() ||
-          !bits_ok(static_cast<int>(m.value.as_int())))
-        reject("exl3_k_map.shared_overrides", "a layer outside the backbone or a width outside 1..8");
-      c.exl3.shared[static_cast<size_t>(layer)] = static_cast<int>(m.value.as_int());
+      if (layer < 0 || layer >= c.num_hidden_layers)
+        reject("exl3_k_map.shared_overrides", "a layer outside the backbone");
+      if (m.value.is_number()) {
+        if (!bits_ok(static_cast<int>(m.value.as_int())))
+          reject("exl3_k_map.shared_overrides", "a width outside 1..8");
+        c.exl3.shared[static_cast<size_t>(layer)] = static_cast<int>(m.value.as_int());
+      } else if (m.value.is_object()) {
+        // Schema v2 may put widths here; schema v1 notes (no numeric width)
+        // are informational and ignored.
+        for (const auto& p : m.value.members()) {
+          const int which = p.key == "w1" ? 0 : p.key == "w2" ? 1 : p.key == "w3" ? 2 : -1;
+          if (which < 0) continue;
+          if (!p.value.is_number() || !bits_ok(static_cast<int>(p.value.as_int())))
+            reject("exl3_k_map.shared_overrides", "a width outside 1..8");
+          c.exl3.shared_experts[static_cast<size_t>(layer)][static_cast<size_t>(which)] =
+              static_cast<int>(p.value.as_int());
+        }
+      } else {
+        reject("exl3_k_map.shared_overrides", "must be a width or an object of widths");
+      }
+    }
+  }
+  if (const minijson::Value* se = km->find("shared_experts"); se && se->is_object()) {
+    for (const auto& m : se->members()) {
+      const int layer = std::stoi(std::string(m.key));
+      if (layer < 0 || layer >= c.num_hidden_layers)
+        reject("exl3_k_map.shared_experts", "a layer outside the backbone");
+      if (!m.value.is_object())
+        reject("exl3_k_map.shared_experts", "not an object of w1/w2/w3 -> bits");
+      for (const auto& p : m.value.members()) {
+        const int which = p.key == "w1" ? 0 : p.key == "w2" ? 1 : p.key == "w3" ? 2 : -1;
+        if (which < 0)
+          reject("exl3_k_map.shared_experts", "unknown projection: " + std::string(p.key));
+        if (!p.value.is_number() || !bits_ok(static_cast<int>(p.value.as_int())))
+          reject("exl3_k_map.shared_experts", "a width outside 1..8");
+        c.exl3.shared_experts[static_cast<size_t>(layer)][static_cast<size_t>(which)] =
+            static_cast<int>(p.value.as_int());
+      }
     }
   }
   c.exl3.engram.assign(c.engram_layer_ids.size(), 0);
@@ -220,9 +262,12 @@ void parse_exl3_k_map(const minijson::Value* km, Dsv41TextConfig& c) {
     for (const auto& m : v.members()) {
       const int layer = std::stoi(std::string(m.key));
       const int idx = c.engram_index(layer);
-      if (idx < 0 || !m.value.is_number() || !bits_ok(static_cast<int>(m.value.as_int())))
-        reject("exl3_k_map.engram", std::format("layer {} is not an Engram layer or its width is outside 1..8", layer));
-      c.exl3.engram[static_cast<size_t>(idx)] = static_cast<int>(m.value.as_int());
+      if (idx < 0 || !m.value.is_number())
+        reject("exl3_k_map.engram", std::format("layer {} is not an Engram layer", layer));
+      const int b = static_cast<int>(m.value.as_int());
+      if (!bits_ok(b) && !native_ok(b))
+        reject("exl3_k_map.engram", std::format("layer {}: the width must be 1..8 or 16 (native F16)", layer));
+      c.exl3.engram[static_cast<size_t>(idx)] = b;
     }
     for (size_t i = 0; i < c.exl3.engram.size(); ++i)
       if (c.exl3.engram[i] == 0) reject("exl3_k_map.engram", std::format("Engram layer {} has no width", c.engram_layer_ids[i]));
@@ -231,9 +276,44 @@ void parse_exl3_k_map(const minijson::Value* km, Dsv41TextConfig& c) {
   c.exl3.indexer_wk = require_int(*km, "indexer_wk_bits");
   c.exl3.head = require_int(*km, "head_bits");
   c.exl3.mtp = require_int(*km, "mtp_bits");
-  for (const auto& [name, b] : {std::pair{"attn_default", c.exl3.attn}, std::pair{"indexer_wk_bits", c.exl3.indexer_wk},
-                                std::pair{"head_bits", c.exl3.head}, std::pair{"mtp_bits", c.exl3.mtp}})
+  for (const auto& [name, b] : {std::pair{"attn_default", c.exl3.attn}, std::pair{"head_bits", c.exl3.head},
+                                std::pair{"mtp_bits", c.exl3.mtp}})
     if (!bits_ok(b)) reject(std::string("exl3_k_map.") + name, "the width must be an integer 1..8");
+  if (!bits_ok(c.exl3.indexer_wk) && !native_ok(c.exl3.indexer_wk))
+    reject("exl3_k_map.indexer_wk_bits", "the width must be an integer 1..8 or 16 (native F16)");
+  if (const minijson::Value* at = km->find("attn"); at && at->is_object()) {
+    static const std::array<std::string_view, 8> sites = {
+        "wq_a", "wq_b", "wkv", "wo_a", "wo_b", "compressor.wkv", "compressor.wgate", "indexer.wq_b"};
+    for (const auto& m : at->members()) {
+      const int layer = std::stoi(std::string(m.key));
+      if (layer < 0 || layer >= c.num_hidden_layers)
+        reject("exl3_k_map.attn", "a layer outside the backbone");
+      if (!m.value.is_object())
+        reject("exl3_k_map.attn", "not an object of site -> bits");
+      for (const auto& p : m.value.members()) {
+        bool known = false;
+        for (const std::string_view s : sites)
+          if (s == p.key) known = true;
+        if (!known) reject("exl3_k_map.attn", "unknown site: " + std::string(p.key));
+        if (!p.value.is_number() || !bits_ok(static_cast<int>(p.value.as_int())))
+          reject("exl3_k_map.attn", "a width outside 1..8");
+        c.exl3.attn_sites[static_cast<size_t>(layer)][std::string(p.key)] =
+            static_cast<int>(p.value.as_int());
+      }
+    }
+  }
+  {
+    std::string qk = optional_string(*km, "engram_qk_dtype", "f32");
+    for (char& ch : qk) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (qk == "bf16")
+      c.exl3.engram_qk_bf16 = true;
+    else if (qk != "f32")
+      reject("exl3_k_map.engram_qk_dtype", "expected 'f32' or 'bf16'");
+  }
+  if (const std::string m1 = optional_string(*km, "engram_wkv_native", ""); !m1.empty() && m1 != "f16")
+    reject("exl3_k_map.engram_wkv_native", "only 'f16' is supported");
+  if (const std::string m2 = optional_string(*km, "indexer_wk_native", ""); !m2.empty() && m2 != "f16")
+    reject("exl3_k_map.indexer_wk_native", "only 'f16' is supported");
   // The rotation block: every matrix axis a multiple of 128 (the plan's §2.3).
   auto block = [&](const char* what, int64_t v) {
     if (v % 128 != 0) reject(what, std::format("{} must be a multiple of 128 under the EXL3 format (the rotation block)", v));

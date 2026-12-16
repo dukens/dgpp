@@ -33,6 +33,44 @@ dgpp::Dsv41TextConfig release_config() {
   return dgpp::Dsv41TextConfig::parse(t.root);
 }
 
+dgpp::Dsv41TextConfig exl3_v2_config() {
+  // minijson's Values view the source text: keep the strings alive across
+  // the parse (a temporary here leaves every string field dangling).
+  const std::string config_text = dsv41_test::exl3_config_json();
+  const std::string kmap_text = dsv41_test::exl3_kmap_v2();
+  const auto cfg = dgpp::minijson::parse(config_text);
+  const auto kmap = dgpp::minijson::parse(kmap_text);
+  return dgpp::Dsv41TextConfig::parse(cfg.root, &kmap.root);
+}
+
+const dgpp::Dsv41ExpectedTensor& expected_tensor(const std::vector<dgpp::Dsv41ExpectedTensor>& tensors,
+                                                 const std::string& name) {
+  for (const auto& t : tensors)
+    if (t.name == name) return t;
+  throw std::runtime_error("expected tensor missing: " + name);
+}
+
+bool has_tensor(const std::vector<dgpp::Dsv41ExpectedTensor>& tensors, const std::string& name) {
+  for (const auto& t : tensors)
+    if (t.name == name) return true;
+  return false;
+}
+
+void require_exl3_width(const std::vector<dgpp::Dsv41ExpectedTensor>& tensors, const std::string& name,
+                        int64_t last_dim, const char* what) {
+  const auto& t = expected_tensor(tensors, name);
+  require(t.role == dgpp::Dsv41TensorRole::Exl3Trellis && t.dtype == dgpp::DType::I16 &&
+              t.shape.size() == 3 && t.shape.back() == last_dim,
+          std::string(what) + ": " + name + " trellis width " + std::to_string(last_dim));
+}
+
+void require_native_tensor(const std::vector<dgpp::Dsv41ExpectedTensor>& tensors, const std::string& name,
+                           dgpp::DType dtype, std::vector<int64_t> shape, const char* what) {
+  const auto& t = expected_tensor(tensors, name);
+  require(t.role == dgpp::Dsv41TensorRole::Plain && t.dtype == dtype && t.shape == shape,
+          std::string(what) + ": " + name + " native dtype / shape");
+}
+
 constexpr size_t kTotalTensors = 96085;
 
 bool snapshot_complete(const std::filesystem::path& snap) {
@@ -152,6 +190,52 @@ DGPP_TEST(dsv41_tp_geometry_accepts_the_deployment_worlds) {
   };
   require(refused(3), "a world that does not divide the groups is refused");
   require(refused(16), "a world wider than the output groups is refused");
+}
+
+DGPP_TEST(dsv41_binding_table_follows_the_v2_exl3_k_map) {
+  const dgpp::Dsv41TextConfig cfg = exl3_v2_config();
+  const auto l0 = dgpp::dsv41_expected_layer_tensors(cfg, 0);
+  require_exl3_width(l0, "layers.0.attn.wq_a.trellis", 96, "layer 0 wq_a 6-bit");
+  require_exl3_width(l0, "layers.0.attn.wq_b.trellis", 80, "layer 0 wq_b 5-bit");
+  require_exl3_width(l0, "layers.0.attn.wkv.trellis", 96, "layer 0 wkv 6-bit");
+  require_exl3_width(l0, "layers.0.ffn.shared_experts.w1.trellis", 80, "layer 0 shared w1 5-bit");
+  require_exl3_width(l0, "layers.0.ffn.experts.0.w1.trellis", 48, "layer 0 routed w1 3-bit");
+
+  const auto l1 = dgpp::dsv41_expected_layer_tensors(cfg, 1);
+  require_exl3_width(l1, "layers.1.attn.wq_a.trellis", 80, "layer 1 wq_a 5-bit");
+  require_native_tensor(l1, "layers.1.engram.wkv.weight", dgpp::DType::F16, {25600, 6144}, "layer 1 engram wkv");
+  require_native_tensor(l1, "layers.1.engram.q_weight", dgpp::DType::BF16, {4, 5120}, "layer 1 engram q");
+  require_native_tensor(l1, "layers.1.engram.k_weight", dgpp::DType::BF16, {4, 5120}, "layer 1 engram k");
+
+  const auto l2 = dgpp::dsv41_expected_layer_tensors(cfg, 2);
+  require_native_tensor(l2, "layers.2.attn.indexer.wk.weight", dgpp::DType::F16, {128, 512}, "layer 2 indexer wk");
+  require(!has_tensor(l2, "layers.2.attn.indexer.wk.trellis"), "layer 2 indexer wk is not a trellis");
+  require_exl3_width(l2, "layers.2.attn.indexer.wq_b.trellis", 80, "layer 2 indexer wq_b 5-bit");
+
+  const auto l11 = dgpp::dsv41_expected_layer_tensors(cfg, 11);
+  require_exl3_width(l11, "layers.11.ffn.shared_experts.w1.trellis", 64, "layer 11 shared w1 4-bit");
+
+  const auto l14 = dgpp::dsv41_expected_layer_tensors(cfg, 14);
+  require_native_tensor(l14, "layers.14.engram.wkv.weight", dgpp::DType::F16, {25600, 6144},
+                        "layer 14 engram wkv");
+  require_native_tensor(l14, "layers.14.engram.q_weight", dgpp::DType::BF16, {4, 5120}, "layer 14 engram q");
+  require_native_tensor(l14, "layers.14.engram.k_weight", dgpp::DType::BF16, {4, 5120}, "layer 14 engram k");
+
+  const auto l18 = dgpp::dsv41_expected_layer_tensors(cfg, 18);
+  require_exl3_width(l18, "layers.18.ffn.experts.0.w1.trellis", 32, "layer 18 routed w1 2-bit");
+
+  const auto l29 = dgpp::dsv41_expected_layer_tensors(cfg, 29);
+  require_exl3_width(l29, "layers.29.ffn.shared_experts.w1.trellis", 64, "layer 29 shared w1 4-bit");
+  require_exl3_width(l29, "layers.29.ffn.shared_experts.w2.trellis", 80, "layer 29 shared w2 5-bit");
+  require_exl3_width(l29, "layers.29.ffn.shared_experts.w3.trellis", 64, "layer 29 shared w3 4-bit");
+
+  const auto globals = dgpp::dsv41_expected_global_tensors(cfg);
+  require_exl3_width(globals, "head.trellis", 96, "head 6-bit");
+
+  const auto draft = dgpp::dsv41_expected_layer_tensors(cfg, 40);
+  require_exl3_width(draft, "mtp.0.main_proj.trellis", 64, "mtp main_proj 4-bit");
+  require_exl3_width(draft, "mtp.0.attn.wq_a.trellis", 64, "mtp attention 4-bit");
+  require_exl3_width(draft, "mtp.0.ffn.experts.0.w1.trellis", 64, "mtp routed expert 4-bit");
 }
 
 DGPP_TEST(dsv41_binding_matches_the_landed_checkpoint) {

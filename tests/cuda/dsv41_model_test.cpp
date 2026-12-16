@@ -338,14 +338,25 @@ DGPP_TEST(dsv41_model_forward_prefill_decode_and_rollback_at_world_1) {
       // decode-path bug would be orders of magnitude larger; the tight budget
       // still catches that. The decode-vs-re-forward audit (dsv41_decode_test,
       // certified selection flips) is the behavioural gate.
+      // The 1214 fixture carries the pack's lower routed/shared widths (2-3
+      // and 4-5 bits) than the 1017 fixture's (3-4 and 6): its decode/prefill
+      // accumulation spread before any coded selection flip is larger (the
+      // layers past a flip keep the 0.12 move budget). The 1017 fixture stays
+      // at 0.01; the 1214 fixture at 0.03 still catches an order-of-magnitude
+      // decode-path defect.
+      const bool low_precision = fx.cfg.weights_exl3 && fx.cfg.exl3.engram_qk_bf16;
+      const double decode_budget = low_precision ? 0.03 : 0.01;
       if (l < 2) require(l2 < 8e-3, "layer " + std::to_string(l) + " (window-only) within the window-split rounding");
-      else if (static_cast<int>(l) < first_coded_layer) require(l2 < 0.01, "layer " + std::to_string(l) + " within the decode budget");
+      else if (static_cast<int>(l) < first_coded_layer)
+        require(l2 < decode_budget, "layer " + std::to_string(l) + " within the decode budget");
       else require(l2 < 0.12, "layer " + std::to_string(l) + " past a coded selection flip within a flip's move");
     }
     // The logits: within the budget before any coded flip; past one, the
     // argmax (the generated token) is the assertion, as in the step loop below.
     if (first_coded_layer > 7)
-      require(rel_l2(st.logits.data(), fwd.logits.data() + size_t(69) * V, size_t(V)) < 0.01, "decode logits within the budget");
+      require(rel_l2(st.logits.data(), fwd.logits.data() + size_t(69) * V, size_t(V)) <
+                  (fx.cfg.weights_exl3 && fx.cfg.exl3.engram_qk_bf16 ? 0.03 : 0.01),
+              "decode logits within the budget");
     else
       require(argmax(st.logits.data(), size_t(V)) == argmax(fwd.logits.data() + size_t(69) * V, size_t(V)),
               "decode argmax matches the prefill's past a coded selection flip");
