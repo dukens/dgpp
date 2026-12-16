@@ -19,8 +19,9 @@ The pack is the 1214 release quantized to **2.90 bpw** by exllamav3 1.6.7
 (`mul1` codebook, `out_scales: always`): 196.54 GiB, 45 safetensors shards,
 196.54 GiB / 2 ≈ 98.3 GiB of weights per rank at TP=2. Every projection,
 expert, head and draft matrix is an EXL3 matrix except the cases below.
-The model is the existing `dsv41` family: no new architecture, no new kernels
-are expected.
+The model is the existing `dsv41` family: no new architecture. No new kernel
+bodies are needed; the EXL3 MoE decode dispatch needs a few template
+instantiations for the shared-expert widths this pack uses.
 
 It follows the 1017 EXL3 pack's layout with these differences, all of which the
 current dsv41 EXL3 path refuses or mis-reads:
@@ -68,21 +69,33 @@ engram `{"1": 16, "14": 16}`, `mtp_bits: 4`, `head_bits: 6`,
 
 - Load the checkpoint's native format; no requantization at load. The six F16
   modules are carried as F16 and converted to the engine's BF16 compute dtype at
-  load, the same way the existing EXL3 path converts the F32 Engram q/k. The
-  1017 pack stored these two sites as EXL3 at 6/8 bpw; F16 is closer to the
-  source, so the conversion is not a new quantization step.
-- The k-map schema is extended backwards-compatibly (fields pending the code
-  survey): per-layer attention site widths, per-matrix shared widths, and a
-  native-F16 marker (`16` as the pack uses it) for `indexer.wk`/`engram.wkv`.
-  A 1017 map keeps parsing unchanged.
+  load with the existing checked conversion. Verified on the real pack: the
+  full `indexer.wk` of layer 2 and three 1M-value ranges of each `engram.wkv`
+  are BF16-exact under the loader's f16->f32->bf16 round-trip, so the checked
+  loader accepts them. The 1017 pack stored these sites as EXL3 at 6/8 bpw;
+  F16 is closer to the source.
+- The pack's shipped `exl3_k_map.json` is underspecified (no layer 0 attention
+  override, a note instead of a width in `shared_overrides["29"]`, no Engram
+  q/k dtype). A generator (`tools/dsv41_1214_kmap.py`) derives an augmented
+  **schema v2** map from the safetensors headers and writes it as
+  `exl3_k_map.json` beside `config.json`; the loader reads it. The 1017 schema
+  (no `schema_version`) keeps parsing unchanged. Added fields: `attn` per-layer
+  per-site widths, `shared_experts` per-layer `w1`/`w2`/`w3`, width `16` =
+  native F16 allowed only for `indexer_wk_bits` and `engram`, and
+  `engram_qk_dtype` (`f32` default, `bf16` for this pack).
 - Slots for the native weights are added beside the EXL3/fp8 members of the
-  engram and CSA2 layer weights; the existing BF16 GEMM kernels serve them, so
-  no new CUDA kernels are added. The "all projections of a layer are EXL3"
-  checks are relaxed only for these sites.
-- The pack ships its own k-map; our generator derives the extended map from the
-  pack metadata and verifies the packed values against the shipped map.
-- Engine keys: none expected (no new computation choice); if a key turns out to
-  be needed it is plumbed the seven ways of
+  engram and CSA2 layer weights; the existing BF16 GEMM kernels serve them
+  (`indexer.wk` already has a BF16 path; Engram `wkv` gets a native branch in
+  `project()`). No new kernel bodies.
+- **Shared-expert widths are not loader-only.** The MoE path assumes one shared
+  width for `w1/w2/w3`, and the EXL3 decode dispatch compiles only specific
+  `(routed, shared)` pairs. This pack needs `(3,5)` (layers 0-10, 30-39),
+  `(3,4)` (11-28 and layer 29 gate/up), and `(2,4)` (layers 18-22): new
+  template instantiations of existing kernel bodies plus splitting the shared
+  width into gate/up (`w1`/`w3`) and down (`w2`) in `moe_layer.cpp`. This is a
+  shared-code change and needs its own commit and `glm_moe_test` coverage.
+- Engine keys: none (no lossy conversion and no new computation choice). If a
+  key turns out to be needed it is plumbed the seven ways of
   [adding_a_model.md](adding_a_model.md#4-engine-keys-exact-defaults).
 
 ## 3. Deployment
@@ -99,4 +112,10 @@ the operator's side, as for the 1017 EXL3 kit.
 - 2026-12-16: pack census and header survey; base revision comparison
   (`8108c1f` vs `1589ebaa`: identical config, tokenizer, shards 47/48);
   layout deviations recorded in §0. Fork branch `deepseek-v41-1214-exl3-pack`.
-  Next: write the schema/binding/loader changes, then the fixture and template.
+- 2026-12-16: F16 exactness verified under the loader's round-trip (full layer-2
+  `indexer.wk`; 3 x 1M-value ranges of each `engram.wkv`) — all values pass.
+  Engram q/k are BF16 in the headers (the card says F32); MTP dense is 4-bit in
+  the headers (the card says 6).
+- 2026-12-16: code survey complete. Schema v2 design fixed (§2); missing decode
+  width pairs are `(3,5)`, `(3,4)`, `(2,4)`. Next: schema/binding/loader changes,
+  then fixture and template.
