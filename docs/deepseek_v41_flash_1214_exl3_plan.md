@@ -51,7 +51,7 @@ the headers. The width of a trellis matrix is `shape[2] / 16`.
 | Routed experts (`layers.N.ffn.experts.E.w1/w2/w3`) | EXL3 | 3, layers 18-22: 2 |
 | Shared experts | EXL3 | 5 on layers 0-10 and 30-39; 4 on 11-28; layer 29: w1/w3 4, w2 5 |
 | Attention (`wq_a`, `wq_b`, `wkv`, `wo_a.slice.0..7`, `wo_b`) | EXL3 | 5; layer 0 `wq_a` and `wkv`: 6 |
-| KV compressor (`wkv`, `wgate` on 2, 8, 14, 20) | EXL3 | 5 |
+| KV compressor (`wkv` on 2, 8, 14, 20; `wgate` on 2, 8, 14 — layer 20 has ratio 1) | EXL3 | 5 |
 | Indexer `wq_b` (2, 8, 14, 20, 24, 28, 32, 36) | EXL3 | 5 |
 | Indexer `wk` (2, 8, 14, 20) | **F16** | 16 (native) |
 | Engram `wkv` (1, 14) | **F16** | 16 (native) |
@@ -119,3 +119,23 @@ the operator's side, as for the 1017 EXL3 kit.
 - 2026-12-16: code survey complete. Schema v2 design fixed (§2); missing decode
   width pairs are `(3,5)`, `(3,4)`, `(2,4)`. Next: schema/binding/loader changes,
   then fixture and template.
+- 2026-12-16: implementation complete on the branch: the schema v2 parser and the
+  augmented k-map generator (`tools/dsv41_1214_kmap.py`), per-site attention and
+  per-matrix shared widths, native F16 `indexer.wk` / `engram.wkv`, BF16 Engram
+  q/k, the shared-MoE width split with the decode pairs, the optional draft
+  `gate.bias_vl`, the reference-dump update, the `exl3_1214` fixture/tests and the
+  world-2 template. Real-pack bind check: expected 192,481, matched 192,478, 0
+  missing/dtype/shape/unexpected, 3 optional draft `bias_vl`, 47,894 EXL3
+  matrices, 2 Engram tables, 266 vision tensors skipped.
+- 2026-12-16: memory plan for the template (world 2, 524288 context, 2 slots, 3 GiB
+  prefix) fits: 107.49 GiB (104.34 device + 3.14 pinned) + 1.45 GiB driver page
+  records; rank 0 left 2.49 GiB of 111.43 GiB, rank 1 7.91 GiB of 116.85 GiB;
+  model weights 98.95 GiB/rank.
+- 2026-12-16: the world booted on both nodes, READY at 402 s. The 189.13 GiB
+  Engram tables are mmap'ed from the base snapshot; the graph engine left 4.27 GiB
+  (rank 0) and 8.13 GiB (rank 1) of device memory free. The first greedy completion
+  (38 prompt / 24 generated) took 0.6 s (prefill 218 ms, decode 58.6 tok/s, MTP
+  accept p1 88% p2 75% p3 33% p4 50% p5 100%); `2+2` answered `4` with thinking
+  disabled. The new dsv41 `exl3_1214` variants and the EXL3 MoE/GEMV kernel tests
+  pass; the full 523-case ctest is running. Full ctest, transcript/fabric checks,
+  upstream PR and the store kit remain.

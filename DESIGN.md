@@ -349,6 +349,17 @@ W4A16. Memory plans include the lazy activation workspace only when opted
 in, separately from constructor scratch. Calibrated input scales select
 the quantizer's global scale but do not enable activation quantization.
 
+EXL3 trellis packs follow the same contract: the resident representation is
+the pack's trellis, `suh` and `svh`, and the projection cores decode the
+trellis in registers. The 1214 2.9 bpw pack stores the indexer `wk` and
+Engram `wkv` as native F16 and the Engram `q_weight` and `k_weight` as BF16.
+The loader converts the F16 sites to BF16 through the checked conversion,
+and the existing BF16 GEMM paths serve them; a schema version 2 k-map names
+those sites. The mixed shared-expert widths select new instantiations of
+the existing EXL3 decode kernels, so EXL3 decoding stays on the shared
+cores. See the [1214 EXL3 plan](docs/deepseek_v41_flash_1214_exl3_plan.md)
+and [model card](docs/model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md).
+
 ## 5. Process, memory, and execution layout
 
 There is one process and one CUDA context per node. Rank 0 additionally owns

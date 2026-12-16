@@ -5,6 +5,17 @@ project procedures and design guidance live in `docs/`.
 
 ## v0.4.6 — 2026-12-16
 
+- **DeepSeek-V4.1-Flash-1214 EXL3 2.9 bpw support lands on two Sparks.** The
+  new [template](deploy/cluster_deepseek-v4.1-flash-1214_exl3-2.9bpw_w2.example.json)
+  adds [LibertAIDAI/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw](https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw)
+  to the existing dsv41 EXL3 path. The loader accepts the pack's native F16
+  indexer `wk` and Engram `wkv` sites and BF16 Engram `q_weight` and
+  `k_weight` through the existing checked conversion. The k-map schema carries
+  per-layer attention widths and per-matrix shared-expert widths, and the
+  decode dispatch adds the matching EXL3 template instantiations. No new
+  engine keys. The header census is complete; engine validation (real-pack
+  bind check, fixtures, boot, transcripts and benchmarks) is in progress. See
+  the [model card](docs/model_cards/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw.md).
 - **DeepSeek-V4.1-Flash-1214 serves eight active requests on four Sparks.**
   The [template](deploy/cluster_deepseek-v4.1-flash-1214_mxfp4-fp8_w4.example.json)
   retains all six draft-depth choices. Update every rank before using

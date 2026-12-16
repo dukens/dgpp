@@ -909,7 +909,9 @@ struct Dsv41Family final : ServeFamily {
     if (cfg.weights_exl3 && dgpp::Dsv41LayerStream::engram_source_dir().empty())
       throw std::invalid_argument(
           "the EXL3 pack ships no Engram tables: set engine.engram_source to the base release "
-          "(deepseek-ai/DeepSeek-V4.1-Flash-1017) whose shards hold them (docs/deepseek_v41_flash_exl3_plan.md §1.3)");
+          "(for example deepseek-ai/DeepSeek-V4.1-Flash-1214 for the 1214 pack, or "
+          "deepseek-ai/DeepSeek-V4.1-Flash-1017 for the 1017 pack) whose shards hold them "
+          "(docs/deepseek_v41_flash_exl3_plan.md §1.3, docs/deepseek_v41_flash_1214_exl3_plan.md §1)");
     if (cfg.weights_exl3 && dgpp::Dsv41Model::default_prefill_act_native())
       throw std::invalid_argument(
           "engine.prefill_activations native is the DeepSeek release's recipe (fp8 activations in front of its fp8 and "
