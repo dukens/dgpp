@@ -452,7 +452,8 @@ SmallCase make_small_case(int E, int H, int I, int K, int tokens,
                           uint64_t seed, bool nvfp4 = false, bool shared_nvfp4 = false,
                           int packq_bits = 0, int fp4_group = 16, int packq_scale_fmt = 0,
                           int routed_input_transform = 0, const char* const* m346_forms = nullptr,
-                          int routed_fp4_mask = -1, int exl3_bits_routed = 0, int exl3_bits_shared = 0) {
+                          int routed_fp4_mask = -1, int exl3_bits_routed = 0, int exl3_bits_shared = 0,
+                          int exl3_bits_shared_down = 0) {
   SmallCase c;
   c.cfg.hidden = H;
   c.cfg.inter = I;
@@ -598,7 +599,9 @@ SmallCase make_small_case(int E, int H, int I, int K, int tokens,
     c.cfg.exl3_experts = true;
     for (int m = 0; m < (E + 1) * 3; ++m) {
       const bool down = m % 3 == 2;
-      const int bits = m < E * 3 ? exl3_bits_routed : exl3_bits_shared;
+      const int bits = m < E * 3 ? exl3_bits_routed
+                       : (down && exl3_bits_shared_down != 0) ? exl3_bits_shared_down
+                                                             : exl3_bits_shared;
       c.host_w.exl3.push_back(dgpp::exl3_random_matrix(rng, down ? H : I, down ? I : H, bits, 0.03f, 1.0f));
     }
   }
@@ -3387,12 +3390,14 @@ DGPP_TEST(moe_sliced_ranks_fold_matches_unsliced_oracle_packq) {
 // reconstruct); the decode slot path bitwise the host chain (the same
 // core per row); the sliced ranks' fold within the partials' budget.
 DGPP_TEST(moe_exl3_expert_path_matches_oracle) {
-  struct Case { int E, H, I, K, M, rb, sb; };
-  const Case cases[] = {{8, 512, 256, 2, 1, 4, 6}, {8, 512, 256, 2, 5, 3, 6}, {8, 512, 256, 2, 12, 6, 6},
-                        {8, 512, 640, 2, 3, 4, 6}, {4, 256, 128, 2, 7, 8, 8}};
+  struct Case { int E, H, I, K, M, rb, sb, sd; };
+  const Case cases[] = {{8, 512, 256, 2, 1, 4, 6, 0}, {8, 512, 256, 2, 5, 3, 6, 0}, {8, 512, 256, 2, 12, 6, 6, 0},
+                        {8, 512, 640, 2, 3, 4, 6, 0}, {4, 256, 128, 2, 7, 8, 8, 0},
+                        // the 1214 pack's layer 29 shared widths: w1 / w3 4, w2 5
+                        {8, 512, 256, 2, 3, 3, 4, 5}};
   for (const Case& cs : cases) {
     SmallCase c = make_small_case(cs.E, cs.H, cs.I, cs.K, cs.M, 0xE713 + cs.M + cs.rb, false, false, 0, 16, 0, 0,
-                                  nullptr, -1, cs.rb, cs.sb);
+                                  nullptr, -1, cs.rb, cs.sb, cs.sd);
     c.alloc();
     require(c.dev_w.exl3() && c.dev_w.shared_exl3_set(), "the case binds EXL3 experts and shared expert");
     run_small_case(c, ("exl3 expert path E=" + std::to_string(cs.E) + " I=" + std::to_string(cs.I) + " M=" +
@@ -3409,13 +3414,15 @@ DGPP_TEST(moe_exl3_expert_path_matches_oracle) {
 // stay bitwise the host chain (per row the same core chain); the 80- and
 // 96-row cases cut the shared expert's run into two 64-row groups.
 DGPP_TEST(moe_exl3_decode_slot_path_is_bitwise_host_path) {
-  struct Case { int E, H, I, K, M, rb, sb; };
-  const Case cases[] = {{8, 512, 256, 2, 1, 4, 6},  {8, 512, 256, 2, 3, 3, 6},  {8, 512, 640, 4, 2, 6, 6},
-                        {8, 512, 256, 2, 17, 4, 6}, {8, 512, 640, 4, 40, 3, 6}, {4, 256, 128, 2, 64, 8, 8},
-                        {8, 512, 256, 2, 64, 6, 6}, {4, 256, 128, 2, 80, 4, 6},  {8, 512, 256, 2, 96, 3, 6}};
+  struct Case { int E, H, I, K, M, rb, sb, sd; };
+  const Case cases[] = {{8, 512, 256, 2, 1, 4, 6, 0},  {8, 512, 256, 2, 3, 3, 6, 0},  {8, 512, 640, 4, 2, 6, 6, 0},
+                        {8, 512, 256, 2, 17, 4, 6, 0}, {8, 512, 640, 4, 40, 3, 6, 0}, {4, 256, 128, 2, 64, 8, 8, 0},
+                        {8, 512, 256, 2, 64, 6, 6, 0}, {4, 256, 128, 2, 80, 4, 6, 0},  {8, 512, 256, 2, 96, 3, 6, 0},
+                        // the 1214 pack's layer 29 shared widths: w1 / w3 4, w2 5
+                        {8, 512, 256, 2, 17, 3, 4, 5}, {8, 512, 256, 2, 1, 2, 4, 0}, {8, 512, 256, 2, 1, 2, 5, 0}};
   for (const Case& cs : cases) {
     SmallCase c = make_small_case(cs.E, cs.H, cs.I, cs.K, cs.M, 0xE7D0 + cs.M + cs.rb, false, false, 0, 16, 0, 0,
-                                  nullptr, -1, cs.rb, cs.sb);
+                                  nullptr, -1, cs.rb, cs.sb, cs.sd);
     c.alloc();
     MoeLayer layer(c.dev_w, c.cfg, std::max(cs.M, 1), /*decode_slots=*/cs.M, /*graph_table_slots=*/1);
     const size_t n = static_cast<size_t>(cs.M) * c.cfg.hidden;

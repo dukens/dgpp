@@ -625,12 +625,19 @@ void launch_slot_down(const uint16_t* xh_d, size_t xh_stride, const int32_t* ids
     launch_slot_down_mt<kR, kS, 4>(xh_d, xh_stride, ids, order, runs, views, n, out, out_stride, slots, top_k,
                                    shared_view_base, n_shared, stream);
 }
-// The compiled (routed, shared) width pairs: the pack's experts at 3 or 4
-// bits with the shared expert at 6, the drafts at 6 / 6, and the uniform
-// forms the tests use.
+// The compiled (routed, shared) width pairs: the 1017 pack's experts at 3
+// or 4 bits with the shared expert at 6, the drafts at 6 / 6; the 1214
+// pack's (3, 5) on layers 0-10 and 30-39, (3, 4) on 11-28 and layer 29's
+// gate / up, (2, 4) on 18-22, and layer 29's (3, 5) down; the uniform
+// forms the tests use; and (2, 5) for a 2-bit routed table at the 5-bit
+// shared width.
 template <class F>
 void dispatch_pair(int rb, int sb, F&& f) {
   if (rb == 3 && sb == 6) return f(std::integral_constant<int, 3>{}, std::integral_constant<int, 6>{});
+  if (rb == 3 && sb == 5) return f(std::integral_constant<int, 3>{}, std::integral_constant<int, 5>{});
+  if (rb == 3 && sb == 4) return f(std::integral_constant<int, 3>{}, std::integral_constant<int, 4>{});
+  if (rb == 2 && sb == 4) return f(std::integral_constant<int, 2>{}, std::integral_constant<int, 4>{});
+  if (rb == 2 && sb == 5) return f(std::integral_constant<int, 2>{}, std::integral_constant<int, 5>{});
   if (rb == 4 && sb == 6) return f(std::integral_constant<int, 4>{}, std::integral_constant<int, 6>{});
   if (rb == 6 && sb == 6) return f(std::integral_constant<int, 6>{}, std::integral_constant<int, 6>{});
   if (rb == 3 && sb == 3) return f(std::integral_constant<int, 3>{}, std::integral_constant<int, 3>{});
